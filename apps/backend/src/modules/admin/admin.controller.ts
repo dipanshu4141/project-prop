@@ -13,7 +13,6 @@ import { AdminUsersService }         from './admin-users.service';
 import { AdminSubscriptionsService } from './admin-subscriptions.service';
 import { HealthService } from './health.service';
 import { AdminAuditService }         from './admin-audit.service';
-import { DedupService } from '../dedup/dedup.service';
 
 function requireAdmin(req: any) {
   const role = req.user?.platformRole;
@@ -38,7 +37,6 @@ export class AdminController {
     private readonly subscriptions: AdminSubscriptionsService,
     private readonly audit:         AdminAuditService,
     private readonly health:        HealthService,
-    private readonly dedup:         DedupService,
   ) {}
 
   @Get('health')
@@ -210,6 +208,5 @@ export class AdminController {
   @HttpCode(HttpStatus.OK)
   runDedupBackfill(@Request() req: any) {
     requireSuperAdmin(req);
-    return this.dedup.runBackfill();
   }
 }

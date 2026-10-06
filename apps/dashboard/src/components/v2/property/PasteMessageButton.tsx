@@ -6,17 +6,18 @@ import { ManualMessageModal } from "@/components/v2/messages/ManualMessageModal"
 import { useRouter } from "next/navigation";
 
 export function PasteMessageButton() {
-  const [open,  setOpen]  = useState(false);
+  const [open, setOpen] = useState(false);
   const router = useRouter();
 
   return (
     <>
       <button
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-2 rounded-[9px] border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-600 shadow-sm transition-all hover:border-slate-400 hover:text-slate-800 hover:-translate-y-[1px]"
+        aria-label="Paste WhatsApp message"
+        className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-3 text-[14px] font-semibold text-[#0B1F14] ring-1 ring-inset ring-slate-200 transition-colors hover:ring-slate-300 sm:px-4"
       >
         <ClipboardPaste className="h-4 w-4" />
-        Paste message
+        <span className="hidden sm:inline">Paste message</span>
       </button>
 
       {open && (
@@ -24,7 +25,7 @@ export function PasteMessageButton() {
           onClose={() => setOpen(false)}
           onSuccess={() => {
             setOpen(false);
-            // Refresh properties list after a short delay to allow AI processing
+            // Give the AI parse a moment before refreshing the list.
             setTimeout(() => router.refresh(), 3000);
           }}
         />

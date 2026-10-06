@@ -10,6 +10,16 @@ datasource db {
 // ENUMS — PLATFORM / AUTH
 // ============================================================
 
+enum Visibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum PhonePurpose {
+  PUBLIC   // joins public groups — everything it receives is visible to all workspaces
+  PRIVATE  // only for PAI-linked private groups — owner-only
+}
+
 enum PlatformRole {
   SUPERADMIN  // founder/CEO — full read/write on everything, all workspaces
   SUPPORT     // service team — read + limited actions, impersonation logged
@@ -19,6 +29,13 @@ enum PlatformRole {
 enum WorkspaceType {
   INDIVIDUAL  // solo broker
   FIRM        // multiple brokers under one account
+}
+
+enum SubscriptionTier {
+  TRIAL
+  INTRO
+  BASIC
+  PLUS
 }
 
 enum MemberRole {
@@ -93,6 +110,7 @@ enum ChainRole {
   REFERRER      // firm that referred the client along the chain
   CLOSER        // firm whose client actually signed / paid
   PLATFORM      // your company's cut (auto-inserted for every deal)
+  CONNECTOR     // firm that bridged an external requirement poster and an external listing poster
 }
 
 enum CommissionStatus {
@@ -222,6 +240,7 @@ model Workspace {
   logoUrl   String?
 
   plan      String        @default("FREE")
+  subscriptionTier SubscriptionTier @default(TRIAL)
   isActive  Boolean       @default(true)
   lastActiveAt DateTime?
   suspendedAt     DateTime?
@@ -247,12 +266,15 @@ model Workspace {
 
   // CRM data
   messages   Message[]
-  listings   WorkspaceListing[]   // firm's view of properties
-  agents     Agent[]
   clients    Client[]
 
   // Deal chain participation
   dealLinks  DealChainLink[]
+
+  ownedListings     Listing[]       @relation("ListingOwner")
+  ownedRequirements Requirement[]   @relation("RequirementOwner")
+  listingStates     ListingState[]
+  matchFollowUps    MatchFollowUp[]
 
   @@index([type])
   @@index([plan])
@@ -412,23 +434,28 @@ model CanonicalProperty {
 
   // The "master" listing — the one we trust most for canonical data display
   // Usually the first listing, but admin can reassign
-  masterListingId String?   @unique
 
   // How many times this property has been listed across all workspaces
   listingCount    Int       @default(0)
 
-  // Aggregate deal data (updated on deal completion)
+  chainPolicy     ChainPolicy @default(UNKNOWN)
+
+  unavailableReportedAt  DateTime?
+  unavailableReportCount Int       @default(0)
+
   totalDealsCompleted Int   @default(0)
   lastDealAt          DateTime?
 
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  listings    WorkspaceListing[]
+
   duplicateLinks DuplicateLink[]
   deals       PropertyDeal[]
 
   media   Media[]
+
+  globalListings Listing[]
 
   @@index([fingerprint])
   @@index([verified])
@@ -442,106 +469,6 @@ model CanonicalProperty {
 /// refCode format: "{workspaceSlug}-{year}-{sequence}"
 /// e.g. "sharma-2024-0047" — Sharma Properties, 2024, listing #47
 
-
-
-model WorkspaceListing {
-  id          String @id @default(uuid())
-
-  // The global deduplicated property this listing refers to
-  canonicalPropertyId String
-  canonicalProperty   CanonicalProperty @relation(fields: [canonicalPropertyId], references: [id])
-
-  // The workspace (firm/broker) that created this listing
-  workspaceId String
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-
-  // Unique reference code scoped to this workspace
-  // Firms use this in their internal comms — admin maps it to globalRefCode
-  refCode     String   @unique   // "sharma-2024-0047"
-
-  // Which WhatsApp message this came from (if ingested via parsing)
-  messageId   String?
-  message     Message? @relation(fields: [messageId], references: [id])
-
-  // Which workspace member created/owns this listing
-  ownerId     String?  // User.id
-
-  // This workspace's role on this property
-  // ORIGINATOR = first to list it; CO_LISTER = listed it independently later
-  listingRole ChainRole @default(ORIGINATOR)
-
-  // Was this listing the one that started a deal chain?
-  isChainOrigin Boolean @default(false)
-
-  // Listing-specific data (may differ slightly per firm — e.g. different asking price)
-  firmName        String?
-  agentName       String?
-  contacts        String[]
-  senderContact   String?
-  rawContactBlock String?
-
-  listingType      ListingType?
-  propertyCategory PropertyCategory?
-  propertySubType  PropertySubType?
-
-  country  String?
-  city     String?
-  area     String?
-  location String?
-
-  areaId   String?
-  areaRef  Area?   @relation(fields: [areaId], references: [id])
-
-  price       BigInt?
-  deposit     BigInt?
-  bhk         String?
-  areaSqft    Int?
-  furnishing  FurnishingType?
-  building    String?
-  floor       Int?
-  totalFloors Int?
-
-  urgencyLevel  UrgencyLevel @default(NORMAL)
-  negotiable    Boolean?
-  availableFrom DateTime?
-
-  tenantTypes        TenantType[] @default([])
-  tenantRestrictions String[]     @default([])
-
-  brokerType  BrokerType?
-
-  confidence  Float        @default(0)
-  status      PropertyStatus?
-  availability AvailabilityStatus @default(AVAILABLE)
-
-  sourceGroup  String?
-  duplicateOf  String?   // raw hint from ingestion, before dedup resolution
-
-  notes String?
-  lastActivityAt DateTime @default(now())
-  lastSeenAt     DateTime @default(now())
-
-  createdAt DateTime  @default(now())
-  updatedAt DateTime? @updatedAt
-
-  media            Media[]
-  activities       ListingActivity[]
-  shares           PropertyShare[]
-  listingAgents    ListingAgent[]
-  clientProperties ClientProperty[]
-
-  savedIn        SavedCollectionItem[]
-  shortlistItems ClientShortlistItem[]
-
-  @@unique([workspaceId, canonicalPropertyId])  // one listing per workspace per real property
-  @@index([workspaceId])
-  @@index([canonicalPropertyId])
-  @@index([workspaceId, status])
-  @@index([workspaceId, createdAt])
-  @@index([areaId])
-  @@index([messageId, workspaceId])
-
-}
 
 /// Records when the system detects two WorkspaceListings are probably the same
 /// real-world property. Admin reviews and confirms/rejects.
@@ -572,6 +499,67 @@ model DuplicateLink {
   @@index([listingAId])
   @@index([listingBId])
 }
+
+enum TransactionType {
+  RENT
+  SALE
+  HEAVY_DEPOSIT
+  PG
+  LEASE
+}
+
+enum ChainPolicy {
+  DIRECT
+  PLUS_ONE
+  NO_PLUS_ONE
+  UNKNOWN
+}
+
+enum RequirementStatus {
+  ACTIVE
+  STALE
+  ARCHIVED
+}
+
+enum BudgetConfidence {
+  LOW
+  MED
+  HIGH
+}
+
+// ============================================================
+// REQUIREMENTS — "+1 Deal" matching (Phase 1)
+// ============================================================
+
+
+
+enum MatchCandidateStatus {
+  NEW
+  CALL_NO_ANSWER
+  AWAITING_AVAILABILITY
+  AWAITING_MEDIA
+  SHORTLISTED
+  VISIT_SCHEDULED
+  DEAL
+  NOT_AVAILABLE
+  REJECTED_FOR_THIS_CLIENT
+}
+
+enum ContactChannel {
+  CALL
+  WHATSAPP
+}
+
+// ============================================================
+// MATCHING — requirement ↔ listing candidates (Phase 3)
+// ============================================================
+
+/// workspaceId = the workspace that OWNS the requirement (i.e. the realtor
+/// working this lead and doing follow-ups). The listing may belong to a
+/// different workspace once Phase 5's PLUS cross-workspace pool exists —
+/// this row is that workspace's view of "who might have what my client wants."
+
+
 
 // ============================================================
 // DEAL & COMMISSION CHAIN
@@ -653,6 +641,12 @@ model DealChainLink {
   addedBy     String?    // User.id of who added this link (admin or firm owner)
 
   notes       String?
+
+  // Expected split shown before commission is finalized. "Equal split" isn't
+  // a static DB default (it depends on chain length) — computed in code as
+  // 100/N at deal-conversion time, stored here. Separate from CommissionSplit,
+  // which is the actual agreed/paid money split entered manually later.
+  splitPercent Float?
 
   commission  CommissionSplit?
 
@@ -902,7 +896,7 @@ model Area {
   lng     Float?
   pincode String?
 
-  listings WorkspaceListing[]
+
 
   @@unique([city, name])
   @@index([city])
@@ -920,13 +914,20 @@ model Message {
   sender     String?
   receivedAt DateTime  @default(now())
 
-  workspaceId String
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspaceId String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
 
-  listings  WorkspaceListing[]
+
+
+  // Processing queue — saved first, processed after; failures retried.
+  processedAt     DateTime?
+  processAttempts Int       @default(0)
+  processError    String?
 
   @@index([workspaceId])
   @@index([workspaceId, receivedAt])
+  @@index([processedAt, receivedAt])
+  @@index([groupName, receivedAt])
 }
 
 // Add to schema.prisma
@@ -961,68 +962,14 @@ model IngestionLog {
   @@index([createdAt])
 }
 
-model AgentMergeLog {
-  id          String   @id @default(uuid())
-  fromAgentId String
-  toAgentId   String
-  mergedBy    String
-  mergedAt    DateTime @default(now())
-  reason      String?
-}
 
 // ============================================================
 // AGENTS
 // ============================================================
 
-model Agent {
-  id          String @id @default(uuid())
 
-  workspaceId String
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
-  name        String?
-  firmName    String?
-  isMerged    Boolean  @default(false)
 
-  mergedFrom   Agent[]  @relation("AgentMerge")
-  mergedInto   Agent?   @relation("AgentMerge", fields: [mergedIntoId], references: [id])
-  mergedIntoId String?
-  mergedAt     DateTime?
-
-  phones         AgentPhone[]
-  listingAgents  ListingAgent[]
-  propertyCount  Int    @default(0)
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([workspaceId])
-}
-
-model AgentPhone {
-  id      String @id @default(uuid())
-  phone   String
-
-  agentId String
-  agent   Agent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
-
-  createdAt DateTime @default(now())
-
-  @@unique([agentId, phone])
-  @@index([phone])  // fast lookup: "which agent owns this phone?"
-}
-
-model ListingAgent {
-  id        String @id @default(uuid())
-
-  listingId String
-  listing   WorkspaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
-
-  agentId   String
-  agent     Agent  @relation(fields: [agentId], references: [id], onDelete: Cascade)
-
-  @@unique([listingId, agentId])
-}
 
 // ============================================================
 // PROPERTY MEDIA & ACTIVITY
@@ -1031,57 +978,46 @@ model ListingAgent {
 model Media {
   id          String    @id @default(uuid())
 
-  // which listing this belongs to (broker's scoped view)
-  listingId   String
-  listing     WorkspaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  // global catalog listing
+  catalogListingId String?
+  catalogListing   Listing?     @relation(fields: [catalogListingId], references: [id], onDelete: Cascade)
 
   // which workspace uploaded it
   workspaceId String
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
-  // who uploaded it
   uploadedById String?
 
-  // R2 storage key — e.g. "workspaceId/listingId/uuid.jpg"
   r2Key       String    @unique
-
-  // public URL served from R2 / CDN
   url         String
 
   type        MediaType
-  mimeType    String?   // "image/jpeg", "video/mp4"
-  sizeBytes   BigInt    // exact file size — used for quota tracking
+  mimeType    String?
+  sizeBytes   BigInt
 
-  // broker chose compressed or original at upload
   isCompressed Boolean  @default(false)
-
-  // where did this come from
   source      MediaSource @default(BROKER_UPLOAD)
-
-  // does this count toward workspace storage quota
-  // false for WHATSAPP_INGESTED, true for BROKER_UPLOAD
   countedInQuota Boolean @default(true)
 
-  // community sharing
-  // if true — other workspaces can display this on their portals
-  // linked to canonicalProperty so any broker can reference it
+  // shared = visible to every realtor viewing this listing
   isShared       Boolean @default(false)
   canonicalPropertyId String?
   canonicalProperty   CanonicalProperty? @relation(fields: [canonicalPropertyId], references: [id], onDelete: SetNull)
 
-  // soft delete — keep row for quota accounting even after broker deletes
   deletedAt   DateTime?
 
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  @@index([listingId])
+  @@index([catalogListingId])
   @@index([workspaceId])
   @@index([canonicalPropertyId])
   @@index([source])
   @@index([isShared])
   @@index([deletedAt])
 }
+
+
 
 
 model WorkspaceStorageSubscription {
@@ -1110,30 +1046,12 @@ model WorkspaceStorageSubscription {
   @@index([status])
 }
 
-model ListingActivity {
-  id        String @id @default(uuid())
-
-  listingId String
-  listing   WorkspaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
-
-  action    String   // CREATED, UPDATED, APPROVED, DEAL_INITIATED, DUPLICATE_FLAGGED
-  oldData   Json?
-  newData   Json?
-
-  userId    String?
-  userName  String?
-
-  createdAt DateTime @default(now())
-
-  @@index([listingId])
-  @@index([createdAt])
-}
 
 model PropertyShare {
   id        String @id @default(cuid())
 
-  listingId   String
-  listing     WorkspaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  catalogListingId String?
+  catalogListing   Listing?          @relation(fields: [catalogListingId], references: [id], onDelete: Cascade)
 
   workspaceId String
 
@@ -1141,7 +1059,7 @@ model PropertyShare {
   targetType    String   // PERSON, GROUP, PAGE, PORTAL
   targetName    String?
   targetContact String?
-  clientId      String?  // Client.id if recipient is a known client
+  clientId      String?
 
   leadStage       LeadStage @default(NEW)
   followUpAt      DateTime?
@@ -1151,8 +1069,9 @@ model PropertyShare {
   sentAt    DateTime @default(now())
 
   @@index([workspaceId])
-  @@index([listingId])
+  @@index([catalogListingId])
 }
+
 
 // ============================================================
 // CLIENTS
@@ -1210,13 +1129,11 @@ model ClientProperty {
   clientId  String
   client    Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
-  listingId String
-  listing   WorkspaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  catalogListingId String?
+  catalogListing   Listing?          @relation(fields: [catalogListingId], references: [id], onDelete: Cascade)
 
   assignedTo  String?
 
-
-  // Lead tracking lives here — not on the listing
   status          LeadStage @default(NEW)
   clientStatus    ClientPropertyStatus @default(PENDING)
   sharedAt        DateTime  @default(now())
@@ -1225,11 +1142,12 @@ model ClientProperty {
   lastContactedAt DateTime?
   notes           String?
 
-  @@unique([clientId, listingId])
+  @@unique([clientId, catalogListingId])
   @@index([clientId])
-  @@index([listingId])
+  @@index([catalogListingId])
   @@index([followUpAt])
 }
+
 
 model ClientEvent {
   id       String @id @default(uuid())
@@ -1255,6 +1173,7 @@ model IngestionPhone {
   qrCode      String?
   createdAt   DateTime @default(now())
   groups      IngestionGroup[]
+  purpose PhonePurpose @default(PUBLIC)
 }
 
 model IngestionGroup {
@@ -1267,6 +1186,9 @@ model IngestionGroup {
   claimExpiresAt   DateTime?      // grace period — no subscriptions until this passes
   phone            IngestionPhone @relation(fields: [ingestionPhoneId], references: [id])
   subscriptions    GroupSubscription[]
+  listingSources     ListingSource[]
+  requirementSources RequirementSource[]
+
   @@unique([groupJid, ingestionPhoneId])
 }
 
@@ -1317,15 +1239,19 @@ model SavedCollection {
 model SavedCollectionItem {
   id           String   @id @default(uuid())
   collectionId String
-  listingId    String
+
+  catalogListingId String?
+  catalogListing   Listing?          @relation(fields: [catalogListingId], references: [id], onDelete: Cascade)
+
   addedAt      DateTime @default(now())
 
   collection   SavedCollection  @relation(fields: [collectionId], references: [id], onDelete: Cascade)
-  listing      WorkspaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
 
-  @@unique([collectionId, listingId])
+  @@unique([collectionId, catalogListingId])
   @@index([collectionId])
+  @@index([catalogListingId])
 }
+
 
 // ============================================================
 // CLIENT SHORTLISTS
@@ -1356,17 +1282,21 @@ model ClientShortlist {
 model ClientShortlistItem {
   id          String   @id @default(uuid())
   shortlistId String
-  listingId   String
+
+  catalogListingId String?
+  catalogListing   Listing?          @relation(fields: [catalogListingId], references: [id], onDelete: Cascade)
+
   addedAt     DateTime @default(now())
   notes       String?
   sentAt      DateTime?
 
   shortlist   ClientShortlist  @relation(fields: [shortlistId], references: [id], onDelete: Cascade)
-  listing     WorkspaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
 
-  @@unique([shortlistId, listingId])
+  @@unique([shortlistId, catalogListingId])
   @@index([shortlistId])
+  @@index([catalogListingId])
 }
+
 
 model PrivateGroupRequest {
   id          String    @id @default(cuid())
@@ -1383,4 +1313,262 @@ model PrivateGroupRequest {
   @@index([workspaceId])
   @@index([code])
   @@index([status])
+}
+
+model PushSubscription {
+  id          String   @id @default(cuid())
+  userId      String
+  workspaceId String
+  endpoint    String   @unique
+  p256dh      String
+  auth        String
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId])
+}
+
+
+// ============================================================
+// GLOBAL LISTINGS — stored once; workspaces interact, never copy
+// ============================================================
+
+model Listing {
+  id                  String     @id @default(uuid())
+
+  visibility          Visibility
+  ownerWorkspaceId    String?    // PRIVATE only
+  ownerWorkspace      Workspace? @relation("ListingOwner", fields: [ownerWorkspaceId], references: [id], onDelete: Cascade)
+
+  // PUBLIC: "pub:{canonicalPropertyId}" · PRIVATE: "prv:{workspaceId}:{canonicalPropertyId}"
+  dedupeKey           String     @unique
+
+  canonicalPropertyId String
+  canonicalProperty   CanonicalProperty @relation(fields: [canonicalPropertyId], references: [id])
+
+  listingType      ListingType?
+  transactionType  TransactionType?
+  propertyCategory PropertyCategory?
+  propertySubType  PropertySubType?
+
+  city      String?
+  area      String?
+  location  String?
+  building  String?
+
+  price       BigInt?
+  deposit     BigInt?
+  bhk         String?
+  areaSqft    Int?
+  furnishing  FurnishingType?
+  floor       Int?
+  totalFloors Int?
+
+  urgencyLevel       UrgencyLevel @default(NORMAL)
+  negotiable         Boolean?
+  availableFrom      DateTime?
+  tenantTypes        TenantType[] @default([])
+  tenantRestrictions String[]     @default([])
+  brokerType         BrokerType?
+
+  agentName       String?
+  firmName        String?
+  contacts        String[] @default([])
+  senderContact   String?
+  rawContactBlock String?
+
+  chainPolicy  ChainPolicy        @default(UNKNOWN)
+  confidence   Float              @default(0)
+  availability AvailabilityStatus @default(AVAILABLE)
+
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  sources        ListingSource[]
+  states         ListingState[]
+  matches        Match[]
+
+
+  clientProperties ClientProperty[]
+  shares           PropertyShare[]
+  savedIn          SavedCollectionItem[]
+  shortlistItems   ClientShortlistItem[]
+  media            Media[]
+  @@index([visibility, city, lastSeenAt])
+  @@index([ownerWorkspaceId, lastSeenAt])
+  @@index([transactionType, propertyCategory, availability, lastSeenAt])
+  @@index([canonicalPropertyId])
+}
+
+model ListingSource {
+  listingId   String
+  listing     Listing        @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  groupId     String
+  group       IngestionGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  messageId   String?
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@id([listingId, groupId])
+  @@index([groupId, lastSeenAt])
+}
+
+/// The "like/comment": created only when a workspace changes something.
+model ListingState {
+  workspaceId   String
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  listingId     String
+  listing       Listing   @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  hidden        Boolean   @default(false)
+  availability  AvailabilityStatus?
+  notes         String?
+  priceOverride BigInt?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([workspaceId, listingId])
+  @@index([listingId])
+}
+
+// ============================================================
+// GLOBAL REQUIREMENTS
+// ============================================================
+
+model Requirement {
+  id               String     @id @default(uuid())
+
+  visibility       Visibility
+  ownerWorkspaceId String?
+  ownerWorkspace   Workspace? @relation("RequirementOwner", fields: [ownerWorkspaceId], references: [id], onDelete: Cascade)
+
+  // PUBLIC: "pub:{fingerprint}" · PRIVATE: "prv:{workspaceId}:{fingerprint}"
+  dedupeKey        String     @unique
+  fingerprint      String
+
+  firstSeenAt DateTime          @default(now())
+  lastSeenAt  DateTime          @default(now())
+  postCount   Int               @default(1)
+  status      RequirementStatus @default(ACTIVE)
+
+  chainPolicy     ChainPolicy      @default(UNKNOWN)
+  transactionType TransactionType
+  propertyType    PropertyCategory
+  propertySubType String?
+
+  bhkMin Float?
+  bhkMax Float?
+
+  budgetMin        BigInt?
+  budgetMax        BigInt?
+  budgetConfidence BudgetConfidence @default(LOW)
+
+  city       String?            // derived from localities via the Area table — powers the region filter
+  localities String[] @default([])
+
+  carpetMin Int?
+  carpetMax Int?
+
+  furnishing    FurnishingType?
+  possessionBy  DateTime?
+  urgency       UrgencyLevel @default(NORMAL)
+  constraints   String[]     @default([])
+  clientProfile String?
+  phones        String[]     @default([])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sources         RequirementSource[]
+  matches         Match[]
+
+
+  @@index([visibility, status, city, lastSeenAt])
+  @@index([ownerWorkspaceId, status])
+  @@index([status, transactionType, propertyType])
+}
+
+model RequirementSource {
+  requirementId String
+  requirement   Requirement    @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  groupId       String
+  group         IngestionGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  messageId     String?
+  firstSeenAt   DateTime @default(now())
+  lastSeenAt    DateTime @default(now())
+
+  @@id([requirementId, groupId])
+  @@index([groupId, lastSeenAt])
+}
+
+// ============================================================
+// GLOBAL MATCHING — scored once; follow-ups per workspace
+// ============================================================
+
+model Match {
+  id            String      @id @default(uuid())
+  requirementId String
+  requirement   Requirement @relation(fields: [requirementId], references: [id], onDelete: Cascade)
+  listingId     String
+  listing       Listing     @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  score   Int
+  explain Json
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  followUps MatchFollowUp[]
+
+  @@unique([requirementId, listingId])
+  @@index([requirementId, score])
+  @@index([listingId])
+}
+
+/// Created on a workspace's first Call/WhatsApp tap (or status change) on a match.
+model MatchFollowUp {
+  id          String    @id @default(uuid())
+  matchId     String
+  match       Match     @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  status          MatchCandidateStatus @default(NEW)
+  attemptCount    Int                  @default(0)
+  lastContactedAt DateTime?
+  nextActionAt    DateTime?
+  notes           String?
+
+  attempts FollowUpAttempt[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([matchId, workspaceId])
+  @@index([workspaceId, status])
+  @@index([nextActionAt])
+}
+
+model FollowUpAttempt {
+  id         String         @id @default(uuid())
+  followUpId String
+  followUp   MatchFollowUp  @relation(fields: [followUpId], references: [id], onDelete: Cascade)
+  channel    ContactChannel
+  at         DateTime       @default(now())
+  outcome    String?
+
+  @@index([followUpId])
+}
+
+// ============================================================
+// OPT-OUT — posters who asked to be excluded
+// ============================================================
+
+model ExcludedPoster {
+  phone     String   @id   // last 10 digits
+  reason    String?
+  createdAt DateTime @default(now())
 }

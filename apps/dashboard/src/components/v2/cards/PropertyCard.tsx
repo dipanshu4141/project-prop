@@ -253,34 +253,316 @@
 
 
 
+// 'use client';
+
+// // apps/dashboard/src/components/v2/cards/PropertyCard.tsx
+
+// import { useState } from 'react';
+// import { Eye, Zap } from 'lucide-react';
+// import {
+//   PropertyStatusSelect,
+//   type AvailabilityStatus,
+// } from '@/components/v2/property/PropertyStatusSelect';
+// import { SaveToCollectionButton } from '@/components/v2/collections/SaveToCollectionButton';
+
+// /* ------------------------------------------------------------------ */
+// /* TYPES                                                               */
+// /* ------------------------------------------------------------------ */
+
+// type Agent = {
+//   id?:     string;
+//   name?:   string;
+//   phones?: string[] | string | null;
+// };
+
+// type Props = {
+//   listingId: string;
+//   onClose:   (isSaved: boolean) => void;
+// };
+
+
+
+// export type Property = {
+//   id:              string;
+//   refCode:         string;
+//   listingType:     'RENT' | 'SALE' | null;
+//   propertySubType: string | null;
+//   bhk:             string | null;
+//   area:            string | null;
+//   city:            string | null;
+//   location?:       string | null;
+//   areaSqft:        number | null;
+//   price:           string | null;
+//   availability:    AvailabilityStatus;
+//   urgencyLevel?:   'NORMAL' | 'URGENT' | 'VERY_URGENT' | null;
+//   agentName?:      string | null;
+//   agents?:         Agent[];
+//   shares?:         number;
+//   status?:         string | null;
+//   furnishing?:     string | null;
+//   tenantTypes?:    string[] | null;
+//   imageUrl?:       string | null;
+//   lastActivityAt?: string | null;
+//   lastSeenAt?:        string | null;
+//   marketFirstSeenAt?: string | null;
+// };
+
+// type PropertyCardProps = {
+//   property:            Property;
+//   selectionMode?:      boolean;
+//   selected?:           boolean;
+//   savedInCollection?:  boolean;
+//   onToggleSelect?:     () => void;
+//   onView?:             () => void;
+// };
+
+// /* ------------------------------------------------------------------ */
+// /* HELPERS                                                             */
+// /* ------------------------------------------------------------------ */
+
+// function timeAgo(iso?: string | null): string | null {
+//   if (!iso) return null;
+//   const diff = Date.now() - new Date(iso).getTime();
+//   const mins  = Math.floor(diff / 60000);
+//   const hours = Math.floor(diff / 3600000);
+//   const days  = Math.floor(diff / 86400000);
+//   if (mins < 1)   return 'just now';
+//   if (mins < 60)  return `${mins}m ago`;
+//   if (hours < 24) return `${hours}h ago`;
+//   if (days < 7)   return `${days}d ago`;
+//   return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+// }
+
+// function formatPrice(price: string | null, listingType: 'RENT' | 'SALE' | null): string {
+//   if (!price) return 'On req.';
+//   const n = parseInt(price, 10);
+//   if (isNaN(n) || n <= 0) return 'On req.';
+//   if (listingType === 'RENT') {
+//     if (n >= 100_000) return `₹${(n / 100_000).toFixed(1)}L/mo`;
+//     return `₹${n.toLocaleString('en-IN')}/mo`;
+//   }
+//   if (n >= 10_000_000) return `₹${(n / 10_000_000).toFixed(1)}Cr`;
+//   if (n >= 100_000)    return `₹${(n / 100_000).toFixed(1)}L`;
+//   return `₹${n.toLocaleString('en-IN')}`;
+// }
+
+// function agentInitials(name?: string | null) {
+//   if (!name) return '?';
+//   return name.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+// }
+
+// function accentClass(p: Property): string {
+//   if (p.urgencyLevel === 'VERY_URGENT') return 'bg-red-500';
+//   if (p.urgencyLevel === 'URGENT')      return 'bg-orange-400';
+//   if (p.listingType === 'SALE')         return 'bg-violet-500';
+//   return 'bg-emerald-500';
+// }
+
+// /* ------------------------------------------------------------------ */
+// /* COMPONENT                                                           */
+// /* ------------------------------------------------------------------ */
+
+// export function PropertyCard({
+//   property,
+//   selectionMode  = false,
+//   selected       = false,
+//   savedInCollection = false,
+//   onToggleSelect,
+//   onView,
+// }: PropertyCardProps) {
+
+//   const VALID_STATUSES = new Set(['AVAILABLE', 'UNDER_NEGOTIATION', 'CLOSED', 'ON_HOLD']);
+//   const [availability, setAvailability] = useState<AvailabilityStatus>(
+//     VALID_STATUSES.has(property.availability) ? property.availability : 'AVAILABLE',
+//   );
+//   const [dropdownOpen, setDropdownOpen] = useState(false);
+
+//   const price = formatPrice(property.price, property.listingType);
+
+//   const titleLine = [
+//     property.bhk ? `${property.bhk.toString().replace(/BHK/i, '').trim()} BHK` : null,
+//     property.propertySubType,
+//   ].filter(Boolean).join(' ') || 'Property';
+
+//   const locationLine =
+//     property.area   ? property.area
+//     : property.city ? property.city
+//     : property.location ?? '—';
+
+//   const agents       = property.agents ?? [];
+//   const primaryAgent = agents[0] ?? (property.agentName ? { name: property.agentName } : null);
+//   const extraAgents  = agents.length > 1 ? agents.length - 1 : 0;
+  
+//   return (
+//     <div
+//     onClick={() => selectionMode && onToggleSelect?.()}
+//     className={[
+//       'relative flex flex-col rounded-2xl bg-white overflow-visible',
+//       'border transition-all duration-150',
+//       selected
+//       ? 'border-emerald-400 shadow-[0_0_0_2px_rgba(52,211,153,0.25)]'
+//       : 'border-slate-200 shadow-sm',
+//       selectionMode ? 'cursor-pointer' : '',
+//       dropdownOpen ? 'z-10' : '',
+//     ].join(' ')}
+//     >
+//       {/* ── ACCENT LINE ─────────────────────────────────────────────── */}
+//       <div className="rounded-t-2xl overflow-hidden flex-shrink-0">
+//       </div>
+
+//       {/* ── TOP ROW: refCode + type badge ───────────────────────────── */}
+//       <div className="flex items-center justify-between gap-1 px-2.5 pt-2">
+//         <span className="text-[9px] font-mono text-slate-300 truncate flex-1 min-w-0">
+//           {property.refCode}
+//         </span>
+//         <div className={`h-[3px] w-full ${accentClass(property)}`} />
+//         <div className="flex items-center gap-1 flex-shrink-0">
+
+//           {/* ADD THIS
+//           {!selectionMode && (
+//             <SaveToCollectionButton listingId={property.id} />
+//           )} */}
+
+//           {(property.urgencyLevel === 'VERY_URGENT' || property.urgencyLevel === 'URGENT') && (
+//             <Zap className="h-3 w-3 text-orange-500 flex-shrink-0" />
+//           )}
+//           {property.listingType && (
+//             <span className={[
+//               'rounded px-1.5 py-px text-[9px] font-bold tracking-wide flex-shrink-0',
+//               property.listingType === 'RENT'
+//                 ? 'bg-emerald-50 text-emerald-700'
+//                 : 'bg-violet-50 text-violet-700',
+//             ].join(' ')}>
+//               {property.listingType}
+//             </span>
+//           )}
+//         </div>
+//       </div>
+
+//       {/* ── BODY ────────────────────────────────────────────────────── */}
+//       <div className="flex flex-col px-2.5 pt-1.5 pb-2 flex-1">
+
+//         {/* Price — always single line */}
+//         <p className="text-[15px] font-bold leading-tight text-slate-900 truncate mb-0.5">
+//           {price}
+//         </p>
+
+//         {/* Property type */}
+//         <p className="text-[9.5px] font-semibold uppercase tracking-wide text-slate-400 truncate mb-1">
+//           {titleLine}
+//         </p>
+
+//         {/* Location */}
+//         <div className="flex items-center gap-1 mb-1.5">
+//           <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-emerald-500" />
+//           <span className="text-[10.5px] text-slate-500 truncate">{locationLine}</span>
+//         </div>
+
+//         {/* Sqft */}
+//         {property.areaSqft ? (
+//           <p className="text-[9.5px] text-slate-400">
+//             {property.areaSqft.toLocaleString('en-IN')} sqft
+//           </p>
+//         ) : null}
+//       </div>
+
+//       {/* ── SELECTION CIRCLE ────────────────────────────────────────── */}
+//       {selectionMode && (
+//         <div className={[
+//           'absolute left-2 top-4 z-10 flex h-4 w-4 items-center justify-center',
+//           'rounded-full border-2 text-[9px] font-bold transition-all',
+//           selected
+//             ? 'border-emerald-500 bg-emerald-500 text-white'
+//             : 'border-slate-300 bg-white text-transparent',
+//         ].join(' ')}>
+//           ✓
+//         </div>
+//       )}
+
+//       {/* ── FOOTER ──────────────────────────────────────────────────── */}
+//       {/* <div className="flex items-center justify-end border-t border-slate-100 px-2.5 py-1.5 gap-1 flex-shrink-0"> */}
+
+//         {/* Uncomment the below section to enable the availabilty option*/}
+//       <div className="flex items-center justify-between border-t border-slate-100 px-2.5 py-1.5 gap-1 flex-shrink-0">
+//         {/* <div className="flex-1 min-w-0">
+//           <PropertyStatusSelect
+//             listingId={property.id}
+//             current={availability}
+//             onChange={setAvailability}
+//             onOpenChange={setDropdownOpen}
+//             variant="compact"
+//             disabled={selectionMode}
+//           />
+//         </div> */}
+//       {/* ADD THIS */}
+//           {!selectionMode && (
+//             <SaveToCollectionButton listingId={property.id} saved={savedInCollection} />
+//           )}
+
+//         <div className="flex items-center gap-1 flex-shrink-0">
+//            {!selectionMode && (
+//             <div className="flex flex-col items-end gap-0.5">
+//               {property.lastSeenAt && (
+//                 <span className="text-[9px] text-slate-400 font-mono" title="Last seen in WhatsApp groups">
+//                   👁 {timeAgo(property.lastSeenAt)}
+//                 </span>
+//               )}
+//               {property.marketFirstSeenAt && (
+//                 <span className="text-[8px] text-slate-300 font-mono" title="First listed in market">
+//                   {timeAgo(property.marketFirstSeenAt)}
+//                 </span>
+//               )}
+//             </div>
+//           )}
+//           {primaryAgent?.name && !selectionMode && (
+//             <div className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-100 text-[8px] font-bold text-sky-700 flex-shrink-0">
+//               {agentInitials(primaryAgent.name)}
+//             </div>
+//           )}
+//           {extraAgents > 0 && !selectionMode && (
+//             <span className="text-[9px] text-slate-400">+{extraAgents}</span>
+//           )}
+//           {selectionMode && (
+//             <button
+//               onClick={(e) => { e.stopPropagation(); onView?.(); }}
+//               className="flex items-center gap-0.5 text-[10px] font-medium text-emerald-600"
+//             >
+//               <Eye className="h-3 w-3" />
+//             </button>
+//           )}
+//         </div>
+//       </div>
+//     </div>
+//   );
+// }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 'use client';
 
 // apps/dashboard/src/components/v2/cards/PropertyCard.tsx
 
-import { useState } from 'react';
-import { Eye, Zap } from 'lucide-react';
-import {
-  PropertyStatusSelect,
-  type AvailabilityStatus,
-} from '@/components/v2/property/PropertyStatusSelect';
+import { Eye, MapPin, Zap, Check } from 'lucide-react';
+import { type AvailabilityStatus } from '@/components/v2/property/PropertyStatusSelect';
 import { SaveToCollectionButton } from '@/components/v2/collections/SaveToCollectionButton';
-
-/* ------------------------------------------------------------------ */
-/* TYPES                                                               */
-/* ------------------------------------------------------------------ */
 
 type Agent = {
   id?:     string;
   name?:   string;
   phones?: string[] | string | null;
 };
-
-type Props = {
-  listingId: string;
-  onClose:   (isSaved: boolean) => void;
-};
-
-
 
 export type Property = {
   id:              string;
@@ -305,15 +587,16 @@ export type Property = {
   lastActivityAt?: string | null;
   lastSeenAt?:        string | null;
   marketFirstSeenAt?: string | null;
+  isPrivate?:         boolean;
 };
 
 type PropertyCardProps = {
-  property:            Property;
-  selectionMode?:      boolean;
-  selected?:           boolean;
-  savedInCollection?:  boolean;
-  onToggleSelect?:     () => void;
-  onView?:             () => void;
+  property:           Property;
+  selectionMode?:     boolean;
+  selected?:          boolean;
+  savedInCollection?: boolean;
+  onToggleSelect?:    () => void;
+  onView?:            () => void;
 };
 
 /* ------------------------------------------------------------------ */
@@ -322,7 +605,7 @@ type PropertyCardProps = {
 
 function timeAgo(iso?: string | null): string | null {
   if (!iso) return null;
-  const diff = Date.now() - new Date(iso).getTime();
+  const diff  = Date.now() - new Date(iso).getTime();
   const mins  = Math.floor(diff / 60000);
   const hours = Math.floor(diff / 3600000);
   const days  = Math.floor(diff / 86400000);
@@ -333,203 +616,153 @@ function timeAgo(iso?: string | null): string | null {
   return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
-function formatPrice(price: string | null, listingType: 'RENT' | 'SALE' | null): string {
-  if (!price) return 'On req.';
-  const n = parseInt(price, 10);
-  if (isNaN(n) || n <= 0) return 'On req.';
-  if (listingType === 'RENT') {
-    if (n >= 100_000) return `₹${(n / 100_000).toFixed(1)}L/mo`;
-    return `₹${n.toLocaleString('en-IN')}/mo`;
-  }
-  if (n >= 10_000_000) return `₹${(n / 10_000_000).toFixed(1)}Cr`;
-  if (n >= 100_000)    return `₹${(n / 100_000).toFixed(1)}L`;
-  return `₹${n.toLocaleString('en-IN')}`;
+function priceParts(price: string | null, listingType: 'RENT' | 'SALE' | null): { main: string; suffix: string } {
+  const n = price ? parseInt(price, 10) : NaN;
+  if (isNaN(n) || n <= 0) return { main: 'Price on request', suffix: '' };
+  const suffix = listingType === 'RENT' ? '/mo' : '';
+  if (n >= 10_000_000) return { main: `₹${(n / 10_000_000).toFixed(2).replace(/\.?0+$/, '')}Cr`, suffix };
+  if (n >= 100_000)    return { main: `₹${(n / 100_000).toFixed(2).replace(/\.?0+$/, '')}L`, suffix };
+  return { main: `₹${n.toLocaleString('en-IN')}`, suffix };
 }
 
-function agentInitials(name?: string | null) {
+function prettySubType(s: string | null): string | null {
+  if (!s || s === 'OTHER') return null;
+  return s.charAt(0) + s.slice(1).toLowerCase();
+}
+
+function bhkLabel(bhk: string | null): string | null {
+  if (!bhk) return null;
+  const t = bhk.toString().trim();
+  if (/studio|rk/i.test(t)) return t;
+  return `${t.replace(/bhk/i, '').trim()} BHK`;
+}
+
+function furnishingLabel(f?: string | null): string | null {
+  if (f === 'FULLY_FURNISHED') return 'Fully furnished';
+  if (f === 'SEMI_FURNISHED')  return 'Semi furnished';
+  if (f === 'UNFURNISHED')     return 'Unfurnished';
+  return null;
+}
+
+function initials(name?: string | null) {
   if (!name) return '?';
   return name.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 }
 
-function accentClass(p: Property): string {
-  if (p.urgencyLevel === 'VERY_URGENT') return 'bg-red-500';
-  if (p.urgencyLevel === 'URGENT')      return 'bg-orange-400';
-  if (p.listingType === 'SALE')         return 'bg-violet-500';
-  return 'bg-emerald-500';
-}
+const AVAILABILITY_META: Partial<Record<AvailabilityStatus, { label: string; cls: string }>> = {
+  UNDER_NEGOTIATION: { label: 'Negotiating', cls: 'bg-amber-50 text-amber-700' },
+  ON_HOLD:           { label: 'On hold',     cls: 'bg-orange-50 text-orange-700' },
+  CLOSED:            { label: 'Closed',      cls: 'bg-slate-100 text-slate-500' },
+};
 
 /* ------------------------------------------------------------------ */
 /* COMPONENT                                                           */
 /* ------------------------------------------------------------------ */
 
 export function PropertyCard({
-  property,
-  selectionMode  = false,
-  selected       = false,
+  property: p,
+  selectionMode = false,
+  selected = false,
   savedInCollection = false,
   onToggleSelect,
   onView,
 }: PropertyCardProps) {
+  const price = priceParts(p.price, p.listingType);
+  const sub = prettySubType(p.propertySubType);
+  const title = [bhkLabel(p.bhk), sub].filter(Boolean).join(' ') || 'Property';
+  const locationLine = [p.area, p.city].filter(Boolean).join(', ') || p.location || 'Location not specified';
+  const meta = [p.areaSqft ? `${p.areaSqft.toLocaleString('en-IN')} sqft` : null, furnishingLabel(p.furnishing)].filter(Boolean).join(' · ');
 
-  const VALID_STATUSES = new Set(['AVAILABLE', 'UNDER_NEGOTIATION', 'CLOSED', 'ON_HOLD']);
-  const [availability, setAvailability] = useState<AvailabilityStatus>(
-    VALID_STATUSES.has(property.availability) ? property.availability : 'AVAILABLE',
-  );
-  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const agents = p.agents ?? [];
+  const primaryAgent = agents[0] ?? (p.agentName ? { name: p.agentName } : null);
+  const extraAgents = agents.length > 1 ? agents.length - 1 : 0;
 
-  const price = formatPrice(property.price, property.listingType);
+  const isUrgent = p.urgencyLevel === 'URGENT' || p.urgencyLevel === 'VERY_URGENT';
+  const availability = AVAILABILITY_META[p.availability];
+  const isSale = p.listingType === 'SALE';
 
-  const titleLine = [
-    property.bhk ? `${property.bhk.toString().replace(/BHK/i, '').trim()} BHK` : null,
-    property.propertySubType,
-  ].filter(Boolean).join(' ') || 'Property';
-
-  const locationLine =
-    property.area   ? property.area
-    : property.city ? property.city
-    : property.location ?? '—';
-
-  const agents       = property.agents ?? [];
-  const primaryAgent = agents[0] ?? (property.agentName ? { name: property.agentName } : null);
-  const extraAgents  = agents.length > 1 ? agents.length - 1 : 0;
-  
   return (
     <div
-    onClick={() => selectionMode && onToggleSelect?.()}
-    className={[
-      'relative flex flex-col rounded-2xl bg-white overflow-visible',
-      'border transition-all duration-150',
-      selected
-      ? 'border-emerald-400 shadow-[0_0_0_2px_rgba(52,211,153,0.25)]'
-      : 'border-slate-200 shadow-sm',
-      selectionMode ? 'cursor-pointer' : '',
-      dropdownOpen ? 'z-10' : '',
-    ].join(' ')}
+      onClick={() => selectionMode && onToggleSelect?.()}
+      className={[
+        'group relative flex h-full flex-col rounded-2xl bg-white p-4 transition-all duration-150',
+        selected
+          ? 'ring-2 ring-emerald-400 shadow-[0_4px_16px_rgba(16,185,129,0.15)]'
+          : 'shadow-[0_1px_2px_rgba(0,0,0,0.04),0_4px_16px_rgba(11,31,20,0.05)] hover:shadow-[0_2px_4px_rgba(0,0,0,0.05),0_8px_24px_rgba(11,31,20,0.08)]',
+      ].join(' ')}
     >
-      {/* ── ACCENT LINE ─────────────────────────────────────────────── */}
-      <div className="rounded-t-2xl overflow-hidden flex-shrink-0">
-      </div>
-
-      {/* ── TOP ROW: refCode + type badge ───────────────────────────── */}
-      <div className="flex items-center justify-between gap-1 px-2.5 pt-2">
-        <span className="text-[9px] font-mono text-slate-300 truncate flex-1 min-w-0">
-          {property.refCode}
-        </span>
-        <div className={`h-[3px] w-full ${accentClass(property)}`} />
-        <div className="flex items-center gap-1 flex-shrink-0">
-
-          {/* ADD THIS
-          {!selectionMode && (
-            <SaveToCollectionButton listingId={property.id} />
-          )} */}
-
-          {(property.urgencyLevel === 'VERY_URGENT' || property.urgencyLevel === 'URGENT') && (
-            <Zap className="h-3 w-3 text-orange-500 flex-shrink-0" />
-          )}
-          {property.listingType && (
-            <span className={[
-              'rounded px-1.5 py-px text-[9px] font-bold tracking-wide flex-shrink-0',
-              property.listingType === 'RENT'
-                ? 'bg-emerald-50 text-emerald-700'
-                : 'bg-violet-50 text-violet-700',
-            ].join(' ')}>
-              {property.listingType}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* ── BODY ────────────────────────────────────────────────────── */}
-      <div className="flex flex-col px-2.5 pt-1.5 pb-2 flex-1">
-
-        {/* Price — always single line */}
-        <p className="text-[15px] font-bold leading-tight text-slate-900 truncate mb-0.5">
-          {price}
-        </p>
-
-        {/* Property type */}
-        <p className="text-[9.5px] font-semibold uppercase tracking-wide text-slate-400 truncate mb-1">
-          {titleLine}
-        </p>
-
-        {/* Location */}
-        <div className="flex items-center gap-1 mb-1.5">
-          <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-emerald-500" />
-          <span className="text-[10.5px] text-slate-500 truncate">{locationLine}</span>
-        </div>
-
-        {/* Sqft */}
-        {property.areaSqft ? (
-          <p className="text-[9.5px] text-slate-400">
-            {property.areaSqft.toLocaleString('en-IN')} sqft
+      {/* Label row */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <p className={`text-[12px] font-medium uppercase tracking-wide ${isSale ? 'text-violet-700' : 'text-emerald-700'}`}>
+            For {isSale ? 'sale' : 'rent'}
           </p>
-        ) : null}
+          {p.isPrivate && (
+            <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">Mine</span>
+          )}
+        </div>
+
+        {selectionMode ? (
+          <span className={[
+            'flex h-6 w-6 items-center justify-center rounded-full border-2 transition-all',
+            selected ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-300 bg-white',
+          ].join(' ')}>
+            {selected && <Check className="h-3.5 w-3.5" />}
+          </span>
+        ) : isUrgent ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+            <Zap className="h-3 w-3" /> Urgent
+          </span>
+        ) : availability ? (
+          <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${availability.cls}`}>{availability.label}</span>
+        ) : (
+          <span className="text-[12px] text-slate-400" title="Last seen in WhatsApp groups">{timeAgo(p.lastSeenAt)}</span>
+        )}
       </div>
 
-      {/* ── SELECTION CIRCLE ────────────────────────────────────────── */}
-      {selectionMode && (
-        <div className={[
-          'absolute left-2 top-4 z-10 flex h-4 w-4 items-center justify-center',
-          'rounded-full border-2 text-[9px] font-bold transition-all',
-          selected
-            ? 'border-emerald-500 bg-emerald-500 text-white'
-            : 'border-slate-300 bg-white text-transparent',
-        ].join(' ')}>
-          ✓
-        </div>
-      )}
+      {/* Title + price */}
+      <p className="mt-1 truncate text-[16px] font-semibold leading-snug text-[#0B1F14]">{title}</p>
+      <div className="mt-0.5 flex items-baseline gap-1">
+        <span className="text-[20px] font-bold tracking-tight text-[#0B1F14]">{price.main}</span>
+        {price.suffix && <span className="text-[13px] text-slate-500">{price.suffix}</span>}
+      </div>
 
-      {/* ── FOOTER ──────────────────────────────────────────────────── */}
-      {/* <div className="flex items-center justify-end border-t border-slate-100 px-2.5 py-1.5 gap-1 flex-shrink-0"> */}
+      {/* Location + meta */}
+      <div className="mt-3 flex items-center gap-2 text-[13px] text-slate-600">
+        <MapPin className="h-4 w-4 flex-shrink-0 text-emerald-700" strokeWidth={1.75} />
+        <span className="truncate">{locationLine}</span>
+      </div>
+      {meta && <p className="mt-1 pl-6 text-[12px] text-slate-500">{meta}</p>}
 
-        {/* Uncomment the below section to enable the availabilty option*/}
-      <div className="flex items-center justify-between border-t border-slate-100 px-2.5 py-1.5 gap-1 flex-shrink-0">
-        {/* <div className="flex-1 min-w-0">
-          <PropertyStatusSelect
-            listingId={property.id}
-            current={availability}
-            onChange={setAvailability}
-            onOpenChange={setDropdownOpen}
-            variant="compact"
-            disabled={selectionMode}
-          />
-        </div> */}
-      {/* ADD THIS */}
-          {!selectionMode && (
-            <SaveToCollectionButton listingId={property.id} saved={savedInCollection} />
-          )}
-
-        <div className="flex items-center gap-1 flex-shrink-0">
-           {!selectionMode && (
-            <div className="flex flex-col items-end gap-0.5">
-              {property.lastSeenAt && (
-                <span className="text-[9px] text-slate-400 font-mono" title="Last seen in WhatsApp groups">
-                  👁 {timeAgo(property.lastSeenAt)}
-                </span>
-              )}
-              {property.marketFirstSeenAt && (
-                <span className="text-[8px] text-slate-300 font-mono" title="First listed in market">
-                  {timeAgo(property.marketFirstSeenAt)}
-                </span>
-              )}
+      {/* Footer */}
+      <div className="mt-auto pt-3">
+        <div className="flex items-center gap-2 border-t border-slate-100 pt-3">
+          {primaryAgent?.name ? (
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-sky-100 text-[10px] font-bold text-sky-700">
+                {initials(primaryAgent.name)}
+              </span>
+              <span className="truncate text-[12px] font-medium text-slate-600">
+                {primaryAgent.name}
+                {extraAgents > 0 && <span className="text-slate-400"> +{extraAgents}</span>}
+              </span>
             </div>
+          ) : (
+            <span className="text-[12px] text-slate-400">No realtor linked</span>
           )}
-          {primaryAgent?.name && !selectionMode && (
-            <div className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-100 text-[8px] font-bold text-sky-700 flex-shrink-0">
-              {agentInitials(primaryAgent.name)}
-            </div>
-          )}
-          {extraAgents > 0 && !selectionMode && (
-            <span className="text-[9px] text-slate-400">+{extraAgents}</span>
-          )}
-          {selectionMode && (
-            <button
-              onClick={(e) => { e.stopPropagation(); onView?.(); }}
-              className="flex items-center gap-0.5 text-[10px] font-medium text-emerald-600"
-            >
-              <Eye className="h-3 w-3" />
-            </button>
-          )}
+
+          <div className="ml-auto flex flex-shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+            {selectionMode ? (
+              <button
+                onClick={() => onView?.()}
+                className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12px] font-medium text-emerald-700 hover:bg-emerald-50"
+              >
+                <Eye className="h-3.5 w-3.5" /> View
+              </button>
+            ) : (
+              <SaveToCollectionButton listingId={p.id} saved={savedInCollection} />
+            )}
+          </div>
         </div>
       </div>
     </div>

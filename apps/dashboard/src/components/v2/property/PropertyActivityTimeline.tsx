@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { RotateCcw, ChevronDown, ChevronUp, Loader2 } from "lucide-react";
+import { RotateCcw, ChevronDown, Loader2 } from "lucide-react";
 import { WhatsAppMessageCard } from "./WhatsAppMessageCard";
 import { apiPost } from "@/lib/api";
 
@@ -10,31 +10,34 @@ type Activity = {
   id:        string;
   action:    string;
   createdAt: string;
+  userName?: string | null;
   oldData?:  Record<string, any> | null;
   newData?:  Record<string, any> | null;
-  property?: {
-    message?: { rawText?: string; groupName?: string };
-  };
+  property?: { message?: { rawText?: string; groupName?: string } };
 };
 
 const ACTION_LABELS: Record<string, string> = {
-  CREATED:          "Property created",
-  UPDATED:          "Property updated",
-  APPROVED:         "Marked as approved",
-  REJECTED:         "Marked as rejected",
-  REVERTED:         "Reverted to previous version",
-  PROPERTY_SHARED:  "Property shared",
-  LEAD_UPDATED:     "Lead updated",
-  STATUS_CHANGED:   "Status changed",
+  CREATED:         "Listing added",
+  UPDATED:         "Details edited",
+  APPROVED:        "Marked approved",
+  REJECTED:        "Marked rejected",
+  REVIEW:          "Sent for review",
+  REVERTED:        "Restored an earlier version",
+  PROPERTY_SHARED: "Shared with a client",
+  LEAD_UPDATED:    "Lead updated",
+  STATUS_CHANGED:  "Status changed",
 };
 
 const ACTION_DOT: Record<string, string> = {
-  CREATED:  "bg-emerald-400",
-  UPDATED:  "bg-sky-400",
-  APPROVED: "bg-emerald-400",
-  REJECTED: "bg-red-400",
-  REVERTED: "bg-amber-400",
+  CREATED:         "bg-emerald-500",
+  UPDATED:         "bg-sky-500",
+  APPROVED:        "bg-emerald-500",
+  REJECTED:        "bg-red-500",
+  REVERTED:        "bg-amber-500",
+  PROPERTY_SHARED: "bg-[#25D366]",
 };
+
+const SKIP_FIELDS = new Set(["updatedAt", "createdAt", "id", "lastActivityAt", "lastSeenAt"]);
 
 function timeAgo(date: string) {
   const diff = Date.now() - new Date(date).getTime();
@@ -46,134 +49,115 @@ function timeAgo(date: string) {
   return new Date(date).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 }
 
+function prettyField(key: string): string {
+  const s = key.replace(/([A-Z])/g, " $1").toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function display(v: any): string {
+  if (v === null || v === undefined || v === "") return "—";
+  if (Array.isArray(v)) return v.length ? v.join(", ") : "—";
+  return String(v);
+}
+
 function getChanges(activity: Activity) {
   if (!activity.oldData || !activity.newData) return [];
-  const SKIP = ["updatedAt", "createdAt", "id"];
   return Object.keys(activity.newData).filter(
-    (key) =>
-      !SKIP.includes(key) &&
-      JSON.stringify(activity.oldData?.[key]) !==
-      JSON.stringify(activity.newData?.[key])
+    (key) => !SKIP_FIELDS.has(key) && JSON.stringify(activity.oldData?.[key]) !== JSON.stringify(activity.newData?.[key]),
   );
 }
 
-export function PropertyActivityTimeline({
-  activities,
-  propertyId,
-}: {
-  activities: Activity[];
-  propertyId: string;
-}) {
-  const router    = useRouter();
-  const [openId,     setOpenId]     = useState<string | null>(null);
-  const [loadingId,  setLoadingId]  = useState<string | null>(null);
+export function PropertyActivityTimeline({ activities, propertyId }: { activities: Activity[]; propertyId: string }) {
+  const router = useRouter();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [loadingId, setLoadingId] = useState<string | null>(null);
 
   async function revert(activityId: string) {
-    if (!confirm("Revert to this version? All changes after this point will be undone.")) return;
+    if (!confirm("Restore this version? Every change made after it will be undone.")) return;
     setLoadingId(activityId);
     try {
       await apiPost(`/properties/${propertyId}/revert/${activityId}`, {});
       router.refresh();
     } catch {
-      alert("Failed to revert. Please try again.");
+      alert("Couldn't restore this version. Please try again.");
     } finally {
       setLoadingId(null);
     }
   }
 
   if (!activities || activities.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-10 text-center">
-        <div className="mb-2 text-xl">📋</div>
-        <p className="text-[13px] font-medium text-slate-600">No activity yet</p>
-      </div>
-    );
+    return <p className="py-8 text-center text-[13px] text-slate-500">No activity yet.</p>;
   }
 
   return (
-    <div className="relative space-y-0">
-      {/* Vertical line */}
-      <div className="absolute left-[11px] top-2 bottom-2 w-px bg-slate-100" />
+    <ol className="relative">
+      <span className="absolute left-[11px] top-3 bottom-3 w-px bg-slate-200" aria-hidden />
 
       {activities.map((activity) => {
-        const isOpen  = openId === activity.id;
+        const isOpen = openId === activity.id;
         const changes = getChanges(activity);
-        const dot     = ACTION_DOT[activity.action] ?? "bg-slate-300";
-        const label   = ACTION_LABELS[activity.action] ?? activity.action;
-        const rawMsg  = activity.action === "CREATED"
-          ? activity.property?.message?.rawText
-          : null;
+        const rawMsg = activity.action === "CREATED" ? activity.property?.message?.rawText : null;
+        const expandable = changes.length > 0 || Boolean(rawMsg);
 
         return (
-          <div key={activity.id} className="relative flex items-start gap-3 pb-4 last:pb-0">
+          <li key={activity.id} className="relative flex items-start gap-3 pb-5 last:pb-0">
+            <span className="relative z-10 mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-white ring-4 ring-white">
+              <span className={`h-2.5 w-2.5 rounded-full ${ACTION_DOT[activity.action] ?? "bg-slate-300"}`} />
+            </span>
 
-            {/* Dot */}
-            <div className="relative z-10 mt-1 flex h-[22px] w-[22px] flex-shrink-0 items-center justify-center rounded-full bg-white border-2 border-slate-100">
-              <div className={`h-2 w-2 rounded-full ${dot}`} />
-            </div>
-
-            {/* Content */}
-            <div className="flex-1 min-w-0 pt-0.5">
-              <div className="flex items-start justify-between gap-2">
-                <p className="text-[13px] font-medium text-slate-800">{label}</p>
-                <span className="text-[11px] text-slate-400 flex-shrink-0">{timeAgo(activity.createdAt)}</span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-[14px] font-medium text-[#0B1F14]">{ACTION_LABELS[activity.action] ?? prettyField(activity.action)}</p>
+                <span className="flex-shrink-0 text-[12px] text-slate-400">{timeAgo(activity.createdAt)}</span>
               </div>
+              {activity.userName && <p className="text-[12px] text-slate-500">by {activity.userName}</p>}
 
-              {/* Toggle detail */}
-              {(changes.length > 0 || rawMsg) && (
+              {expandable && (
                 <button
                   onClick={() => setOpenId(isOpen ? null : activity.id)}
-                  className="mt-1 flex items-center gap-1 text-[11.5px] text-slate-400 hover:text-slate-600 transition-colors"
+                  aria-expanded={isOpen}
+                  className="mt-1 inline-flex items-center gap-1 text-[12px] font-semibold text-emerald-700"
                 >
-                  {isOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                  {isOpen ? "Hide details" : "View details"}
+                  {isOpen ? "Hide details" : changes.length ? `${changes.length} change${changes.length > 1 ? "s" : ""}` : "View details"}
+                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${isOpen ? "rotate-180" : ""}`} />
                 </button>
               )}
 
-              {/* Detail panel */}
               {isOpen && (
-                <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50 p-4 space-y-3">
-
-                  {/* Field changes */}
+                <div className="mt-2.5 space-y-3 rounded-2xl bg-slate-50 p-3">
                   {changes.length > 0 && (
                     <div className="space-y-2">
-                      <p className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">Changes</p>
                       {changes.map((field) => (
-                        <div key={field} className="grid grid-cols-3 gap-2 text-[12px]">
-                          <span className="font-medium text-slate-600">{field}</span>
-                          <span className="truncate text-red-500 line-through">
-                            {String(activity.oldData?.[field] ?? "—")}
-                          </span>
-                          <span className="truncate text-emerald-600 font-medium">
-                            {String(activity.newData?.[field] ?? "—")}
-                          </span>
+                        <div key={field} className="text-[13px]">
+                          <p className="font-medium text-slate-600">{prettyField(field)}</p>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-md bg-red-50 px-1.5 text-red-600 line-through">{display(activity.oldData?.[field])}</span>
+                            <span className="text-slate-400">→</span>
+                            <span className="rounded-md bg-emerald-50 px-1.5 font-medium text-emerald-700">{display(activity.newData?.[field])}</span>
+                          </p>
                         </div>
                       ))}
                     </div>
                   )}
 
-                  {/* WhatsApp source message */}
                   {rawMsg && <WhatsAppMessageCard message={rawMsg} />}
 
-                  {/* Revert button */}
                   {activity.oldData && (
                     <button
                       onClick={() => revert(activity.id)}
                       disabled={loadingId === activity.id}
-                      className="inline-flex items-center gap-1.5 h-7 px-3 rounded-lg border border-slate-200 bg-white text-[12px] text-slate-600 hover:border-amber-300 hover:text-amber-700 disabled:opacity-50 transition-all"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-[13px] font-medium text-slate-700 ring-1 ring-inset ring-slate-200 hover:ring-amber-300 disabled:opacity-50"
                     >
-                      {loadingId === activity.id
-                        ? <Loader2 className="h-3 w-3 animate-spin" />
-                        : <RotateCcw className="h-3 w-3" />}
-                      {loadingId === activity.id ? "Reverting…" : "Revert to this version"}
+                      {loadingId === activity.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                      {loadingId === activity.id ? "Restoring…" : "Restore this version"}
                     </button>
                   )}
                 </div>
               )}
             </div>
-          </div>
+          </li>
         );
       })}
-    </div>
+    </ol>
   );
 }

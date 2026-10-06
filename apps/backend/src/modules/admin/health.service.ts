@@ -33,11 +33,22 @@ export class HealthService {
         by: ['clientId'],
         where: { createdAt: { gte: start7d } },
       }),
-      this.prisma.workspaceListing.findMany({
-        where: { createdAt: { gte: start7d } },
-        select: { workspaceId: true },
-        distinct: ['workspaceId'],
-      }),
+      // Active = added own inventory or worked on a match follow-up this week
+      Promise.all([
+        this.prisma.listing.findMany({
+          where: { firstSeenAt: { gte: start7d }, ownerWorkspaceId: { not: null } },
+          select: { ownerWorkspaceId: true },
+          distinct: ['ownerWorkspaceId'],
+        }),
+        this.prisma.matchFollowUp.findMany({
+          where: { updatedAt: { gte: start7d } },
+          select: { workspaceId: true },
+          distinct: ['workspaceId'],
+        }),
+      ]).then(([owned, follows]) => [
+        ...owned.map((l) => ({ workspaceId: l.ownerWorkspaceId as string })),
+        ...follows.map((f) => ({ workspaceId: f.workspaceId })),
+      ]),
       this.prisma.client.findMany({
         where: { createdAt: { gte: start7d } },
         select: { workspaceId: true },

@@ -2,13 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ImageIcon, VideoIcon, Upload, X, Loader2,
-  Share2, Trash2, ZoomIn, CheckCircle2, AlertCircle, Check, EyeOff,
+  ImageIcon, VideoIcon, Upload, X, Loader2, Share2, Trash2,
+  CheckCircle2, AlertCircle, Check, EyeOff, ChevronLeft, ChevronRight, Users,
 } from "lucide-react";
 import imageCompression from "browser-image-compression";
 import { useAuth } from "@/context/AuthContext";
-
-/* ─── Types ──────────────────────────────────────────────── */
 
 interface MediaItem {
   id:             string;
@@ -25,42 +23,31 @@ interface MediaItem {
 }
 
 interface UploadFile {
-  file:       File;
-  preview:    string;
-  type:       "IMAGE" | "VIDEO";
-  compressed: boolean;
-  status:     "pending" | "compressing" | "uploading" | "done" | "error";
-  error?:     string;
+  file:          File;
+  preview:       string;
+  type:          "IMAGE" | "VIDEO";
+  compressed:    boolean;
+  status:        "pending" | "compressing" | "uploading" | "done" | "error";
+  error?:        string;
   originalSize?: number;
   finalSize?:    number;
 }
 
 interface Props {
-  listingId:           string;
+  listingId:            string;
   canonicalPropertyId?: string;
 }
-
-/* ─── Compression ────────────────────────────────────────── */
 
 async function compressIfImage(file: File, compressed: boolean): Promise<File> {
   if (!file.type.startsWith("image/") || !compressed) return file;
   try {
-    const blob = await imageCompression(file, {
-      maxSizeMB:        1,
-      maxWidthOrHeight: 1920,
-      useWebWorker:     true,
-      fileType:         "image/webp",
-    });
-    // Only use compressed version if actually smaller
+    const blob = await imageCompression(file, { maxSizeMB: 1, maxWidthOrHeight: 1920, useWebWorker: true, fileType: "image/webp" });
     if (blob.size >= file.size) return file;
-    return new File([blob], file.name.replace(/\.[^.]+$/, ".webp"), {
-      type: "image/webp",
-    });
+    return new File([blob], file.name.replace(/\.[^.]+$/, ".webp"), { type: "image/webp" });
   } catch {
     return file;
   }
 }
-/* ─── Helpers ────────────────────────────────────────────── */
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024)      return `${bytes} B`;
@@ -74,25 +61,28 @@ function mimeToMediaType(mime: string): "IMAGE" | "VIDEO" | null {
   return null;
 }
 
-/* ─── Component ──────────────────────────────────────────── */
+function toQueueItems(files: File[]): UploadFile[] {
+  return files
+    .filter((f) => mimeToMediaType(f.type) !== null)
+    .map((f) => ({ file: f, preview: URL.createObjectURL(f), type: mimeToMediaType(f.type)!, compressed: true, status: "pending", originalSize: f.size }));
+}
 
 export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
-  const [media,    setMedia]    = useState<MediaItem[]>([]);
-  const [loading,  setLoading]  = useState(true);
-  const [queue,    setQueue]    = useState<UploadFile[]>([]);
-  const [uploading,setUploading]= useState(false);
-  const [lightbox, setLightbox] = useState<MediaItem | null>(null);
-  const [toast,    setToast]    = useState<{ msg: string; ok: boolean } | null>(null);
+  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [queue, setQueue] = useState<UploadFile[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const touchStartX = useRef(0);
   const { workspace } = useAuth();
   const currentWorkspaceId = workspace?.id;
 
-  /* ── Selection mode state ── */
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds,   setSelectedIds]   = useState<Set<string>>(new Set());
-  const [bulkLoading,   setBulkLoading]   = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkLoading, setBulkLoading] = useState(false);
 
-  /* fetch existing media */
   useEffect(() => {
     fetch(`/api/media/listing/${listingId}`, { credentials: "include" })
       .then((r) => r.json())
@@ -106,47 +96,20 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
     setTimeout(() => setToast(null), 3000);
   };
 
-  /* file picker */
   const onFilePick = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    const items: UploadFile[] = files
-      .filter((f) => mimeToMediaType(f.type) !== null)
-      .map((f) => ({
-        file:         f,
-        preview:      URL.createObjectURL(f),
-        type:         mimeToMediaType(f.type)!,
-        compressed:   true,
-        status:       "pending",
-        originalSize: f.size,
-      }));
-    setQueue((q) => [...q, ...items]);
+    setQueue((q) => [...q, ...toQueueItems(Array.from(e.target.files ?? []))]);
     e.target.value = "";
   }, []);
 
-  /* drag-drop */
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    const files = Array.from(e.dataTransfer.files);
-    const items: UploadFile[] = files
-      .filter((f) => mimeToMediaType(f.type) !== null)
-      .map((f) => ({
-        file:         f,
-        preview:      URL.createObjectURL(f),
-        type:         mimeToMediaType(f.type)!,
-        compressed:   true,
-        status:       "pending",
-        originalSize: f.size,
-      }));
-    setQueue((q) => [...q, ...items]);
+    setQueue((q) => [...q, ...toQueueItems(Array.from(e.dataTransfer.files))]);
   }, []);
 
   const toggleCompressed = (idx: number) =>
-    setQueue((q) => q.map((item, i) => i === idx ? { ...item, compressed: !item.compressed } : item));
+    setQueue((q) => q.map((item, i) => (i === idx ? { ...item, compressed: !item.compressed } : item)));
+  const removeFromQueue = (idx: number) => setQueue((q) => q.filter((_, i) => i !== idx));
 
-  const removeFromQueue = (idx: number) =>
-    setQueue((q) => q.filter((_, i) => i !== idx));
-
-  /* upload all pending */
   const uploadAll = async () => {
     if (uploading) return;
     setUploading(true);
@@ -155,28 +118,18 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
       const item = queue[i];
       if (item.status !== "pending") continue;
 
-      setQueue((q) => q.map((it, idx) => idx === i ? { ...it, status: "compressing" } : it));
+      setQueue((q) => q.map((it, idx) => (idx === i ? { ...it, status: "compressing" } : it)));
       const fileToUpload = await compressIfImage(item.file, item.compressed);
-      const mimeType  = fileToUpload.type;
+      const mimeType = fileToUpload.type;
       const sizeBytes = fileToUpload.size;
-
-      setQueue((q) => q.map((it, idx) => idx === i
-        ? { ...it, status: "uploading", finalSize: sizeBytes }
-        : it
-      ));
+      setQueue((q) => q.map((it, idx) => (idx === i ? { ...it, status: "uploading", finalSize: sizeBytes } : it)));
 
       try {
         const presignRes = await fetch("/api/media/presign", {
-          method:      "POST",
-          headers:     { "Content-Type": "application/json" },
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({
-            listingId,
-            type:         item.type,
-            mimeType,
-            sizeBytes,
-            isCompressed: item.compressed,
-          }),
+          body: JSON.stringify({ listingId, type: item.type, mimeType, sizeBytes, isCompressed: item.compressed }),
         });
         if (!presignRes.ok) {
           const err = await presignRes.json().catch(() => ({}));
@@ -184,80 +137,29 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
         }
         const { presignedUrl, r2Key } = await presignRes.json();
 
-        const putRes = await fetch(presignedUrl, {
-          method:  "PUT",
-          headers: { "Content-Type": mimeType },
-          body:    fileToUpload,
-        });
+        const putRes = await fetch(presignedUrl, { method: "PUT", headers: { "Content-Type": mimeType }, body: fileToUpload });
         if (!putRes.ok) throw new Error("Upload to storage failed");
 
         const confirmRes = await fetch("/api/media/confirm", {
-          method:      "POST",
-          headers:     { "Content-Type": "application/json" },
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({
-            r2Key,
-            listingId,
-            type:         item.type,
-            mimeType,
-            sizeBytes,
-            isCompressed: item.compressed,
-          }),
+          body: JSON.stringify({ r2Key, listingId, type: item.type, mimeType, sizeBytes, isCompressed: item.compressed }),
         });
         if (!confirmRes.ok) throw new Error("Failed to confirm upload");
 
         const newMedia: MediaItem = await confirmRes.json();
         setMedia((m) => [...m, newMedia]);
-        setQueue((q) => q.map((it, idx) => idx === i ? { ...it, status: "done" } : it));
+        setQueue((q) => q.map((it, idx) => (idx === i ? { ...it, status: "done" } : it)));
       } catch (err: any) {
-        setQueue((q) => q.map((it, idx) => idx === i
-          ? { ...it, status: "error", error: err.message ?? "Upload failed" }
-          : it
-        ));
+        setQueue((q) => q.map((it, idx) => (idx === i ? { ...it, status: "error", error: err.message ?? "Upload failed" } : it)));
       }
     }
 
-    setTimeout(() => {
-      setQueue((q) => q.filter((it) => it.status !== "done"));
-    }, 1500);
+    setTimeout(() => setQueue((q) => q.filter((it) => it.status !== "done")), 1500);
     setUploading(false);
   };
 
-  /* single delete */
-  const deleteMedia = async (mediaId: string) => {
-    try {
-      const res = await fetch(`/api/media/${mediaId}`, {
-        method: "DELETE",
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error();
-      setMedia((m) => m.filter((it) => it.id !== mediaId));
-      showToast("Photo deleted");
-    } catch {
-      showToast("Delete failed", false);
-    }
-  };
-
-  /* single share toggle */
-  const shareMedia = async (mediaId: string) => {
-    if (!canonicalPropertyId) return;
-    try {
-      const res = await fetch("/api/media/share-community", {
-        method:      "POST",
-        headers:     { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ mediaId, canonicalPropertyId }),
-      });
-      if (!res.ok) throw new Error();
-      const wasShared = media.find((it) => it.id === mediaId)?.isShared;
-      setMedia((m) => m.map((it) => it.id === mediaId ? { ...it, isShared: !it.isShared } : it));
-      showToast(wasShared ? "Made private" : "Shared to community");
-    } catch {
-      showToast("Share failed", false);
-    }
-  };
-
-  /* ── Bulk actions ── */
   function toggleSelect(id: string) {
     const item = media.find((m) => m.id === id);
     if (!item || item.source !== "BROKER_UPLOAD" || item.workspaceId !== currentWorkspaceId) return;
@@ -279,11 +181,7 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
     if (!confirm(`Delete ${selectedIds.size} item${selectedIds.size > 1 ? "s" : ""}? This can't be undone.`)) return;
     setBulkLoading(true);
     const ids = [...selectedIds];
-    await Promise.all(
-      ids.map((id) =>
-        fetch(`/api/media/${id}`, { method: "DELETE", credentials: "include" }).catch(() => null)
-      ),
-    );
+    await Promise.all(ids.map((id) => fetch(`/api/media/${id}`, { method: "DELETE", credentials: "include" }).catch(() => null)));
     setMedia((m) => m.filter((it) => !selectedIds.has(it.id)));
     showToast(`Deleted ${ids.length} item${ids.length > 1 ? "s" : ""}`);
     setBulkLoading(false);
@@ -300,235 +198,192 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
     await Promise.all(
       ids.map((id) =>
         fetch("/api/media/share-community", {
-          method:      "POST",
-          headers:     { "Content-Type": "application/json" },
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
           credentials: "include",
           body: JSON.stringify({ mediaId: id, canonicalPropertyId }),
-        }).catch(() => null)
+        }).catch(() => null),
       ),
     );
-    setMedia((m) => m.map((it) => ids.includes(it.id) ? { ...it, isShared: shared } : it));
-    showToast(shared ? `Shared ${ids.length} to community` : `Made ${ids.length} private`);
+    setMedia((m) => m.map((it) => (ids.includes(it.id) ? { ...it, isShared: shared } : it)));
+    showToast(shared ? `Shared ${ids.length} with other realtors` : `Made ${ids.length} private`);
     setBulkLoading(false);
     exitSelectionMode();
   }
 
-  const uploaded = media.filter((m) => m.source === "BROKER_UPLOAD");
+  const uploaded = media.filter((m) => m.source === "BROKER_UPLOAD" && m.workspaceId === currentWorkspaceId);
+  const shared   = media.filter((m) => m.source === "BROKER_UPLOAD" && m.workspaceId !== currentWorkspaceId);
   const ingested = media.filter((m) => m.source === "WHATSAPP_INGESTED");
+  const ordered = [...uploaded, ...shared, ...ingested];
+  const pendingCount = queue.filter((q) => q.status === "pending").length;
 
-  /* ── RENDER ── */
+  const lightbox = lightboxIndex !== null ? ordered[lightboxIndex] : null;
+  const prev = () => setLightboxIndex((i) => (i === null ? i : (i - 1 + ordered.length) % ordered.length));
+  const next = () => setLightboxIndex((i) => (i === null ? i : (i + 1) % ordered.length));
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightboxIndex(null);
+      if (e.key === "ArrowLeft") prev();
+      if (e.key === "ArrowRight") next();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lightboxIndex, ordered.length]);
+
+  const renderGrid = (items: MediaItem[], offset: number) => (
+    <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+      {items.map((item, i) => (
+        <MediaTile
+          key={item.id}
+          item={item}
+          selectionMode={selectionMode}
+          selected={selectedIds.has(item.id)}
+          onToggleSelect={() => toggleSelect(item.id)}
+          onView={() => setLightboxIndex(offset + i)}
+          editable={item.source === "BROKER_UPLOAD" && item.workspaceId === currentWorkspaceId}
+        />
+      ))}
+    </div>
+  );
+
   return (
-    <div className="rounded-2xl bg-white border border-slate-100 shadow-[0_1px_3px_rgba(0,0,0,0.06)] overflow-hidden">
-
+    <div className="overflow-hidden rounded-2xl bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+      <div className="flex items-center justify-between px-4 py-3.5">
         <div className="flex items-center gap-2">
-          <ImageIcon className="h-4 w-4 text-slate-400" />
-          <p className="text-[13px] font-semibold text-slate-800">Media</p>
+          <p className="text-[15px] font-semibold text-[#0B1F14]">Photos & videos</p>
           {media.length > 0 && (
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500">
-              {media.length}
-            </span>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[12px] font-semibold text-slate-600">{media.length}</span>
           )}
         </div>
         <div className="flex items-center gap-2">
-          {media.length > 0 && (
+          {uploaded.length > 0 && (
             <button
-              onClick={() => selectionMode ? exitSelectionMode() : setSelectionMode(true)}
+              onClick={() => (selectionMode ? exitSelectionMode() : setSelectionMode(true))}
               className={[
-                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors",
-                selectionMode
-                  ? "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  : "border border-slate-200 text-slate-600 hover:border-slate-400",
+                "h-9 rounded-full px-3.5 text-[13px] font-semibold transition-colors",
+                selectionMode ? "bg-emerald-100 text-emerald-800" : "text-slate-600 ring-1 ring-inset ring-slate-200",
               ].join(" ")}
             >
-              {selectionMode ? "Cancel" : "Select"}
+              {selectionMode ? "Done" : "Select"}
             </button>
           )}
           <button
             onClick={() => inputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1F14] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#1a3525] transition-colors"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#0B1F14] px-4 text-[13px] font-semibold text-white"
           >
-            <Upload className="h-3.5 w-3.5" />
-            Upload
+            <Upload className="h-4 w-4" /> Upload
           </button>
         </div>
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept="image/*,video/*"
-          className="hidden"
-          onChange={onFilePick}
-        />
+        <input ref={inputRef} type="file" multiple accept="image/*,video/*" className="hidden" onChange={onFilePick} />
       </div>
 
-      <div className="px-5 py-4 space-y-5">
-
-        {/* Drop zone */}
+      <div className="space-y-5 px-4 pb-4">
+        {/* Empty drop zone */}
         {queue.length === 0 && media.length === 0 && !loading && (
           <div
             onDrop={onDrop}
             onDragOver={(e) => e.preventDefault()}
             onClick={() => inputRef.current?.click()}
-            className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 py-10 px-4 cursor-pointer hover:border-emerald-500 hover:bg-emerald-50/40 transition-all"
+            className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 px-4 py-10 transition-all hover:border-emerald-400 hover:bg-emerald-50/40"
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100">
-              <Upload className="h-5 w-5 text-slate-400" />
-            </div>
-            <p className="text-[13px] font-medium text-slate-600">Drop photos & videos here</p>
-            <p className="text-[11px] text-slate-400 text-center leading-relaxed">
-              Auto-compressed to WebP · toggle HD per file · MP4 supported
-            </p>
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50">
+              <ImageIcon className="h-6 w-6 text-emerald-700" strokeWidth={1.75} />
+            </span>
+            <p className="text-[14px] font-semibold text-[#0B1F14]">Add photos & videos</p>
+            <p className="text-center text-[12px] text-slate-500">Tap to choose, or drag files here. Photos are compressed automatically.</p>
           </div>
         )}
 
         {/* Upload queue */}
         {queue.length > 0 && (
           <div className="space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Ready to upload
-            </p>
-            <div className="space-y-2">
-              {queue.map((item, idx) => (
-                <div key={idx} className="flex items-center gap-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5">
-                  <div className="h-10 w-10 flex-shrink-0 overflow-hidden rounded-lg bg-slate-200">
-                    {item.type === "IMAGE" ? (
-                      <img src={item.preview} className="h-full w-full object-cover" alt="" />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center">
-                        <VideoIcon className="h-5 w-5 text-slate-400" />
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[12px] font-medium text-slate-700">{item.file.name}</p>
-                    <p className="text-[11px] text-slate-400">
-                      {item.finalSize
-                        ? <>{formatBytes(item.originalSize ?? item.file.size)} → <span className="text-emerald-600 font-medium">{formatBytes(item.finalSize)}</span></>
-                        : formatBytes(item.originalSize ?? item.file.size)
-                      }
-                    </p>
-                  </div>
-
-                  {item.status === "pending" && (
-                    <button
-                      onClick={() => toggleCompressed(idx)}
-                      className={[
-                        "rounded-md px-2 py-1 text-[11px] font-medium transition-colors flex-shrink-0",
-                        item.compressed
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-slate-200 text-slate-500 hover:bg-slate-300",
-                      ].join(" ")}
-                    >
-                      {item.compressed ? "WebP" : "HD"}
-                    </button>
-                  )}
-
-                  {item.status === "compressing" && (
-                    <div className="flex items-center gap-1 flex-shrink-0">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-500" />
-                      <span className="text-[10px] text-amber-600">Compressing…</span>
-                    </div>
-                  )}
-                  {item.status === "uploading" && (
-                    <Loader2 className="h-4 w-4 animate-spin text-emerald-500 flex-shrink-0" />
-                  )}
-                  {item.status === "done" && (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-500 flex-shrink-0" />
-                  )}
-                  {item.status === "error" && (
-                    <div className="flex items-center gap-1 flex-shrink-0">
-                      <AlertCircle className="h-4 w-4 text-red-400" />
-                      <span className="text-[11px] text-red-400">{item.error}</span>
-                    </div>
-                  )}
-
-                  {item.status === "pending" && (
-                    <button
-                      onClick={() => removeFromQueue(idx)}
-                      className="rounded-md p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors flex-shrink-0"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+            <p className="text-[13px] font-semibold text-[#0B1F14]">Ready to upload</p>
+            {queue.map((item, idx) => (
+              <div key={idx} className="flex items-center gap-3 rounded-2xl bg-slate-50 p-2.5">
+                <div className="h-12 w-12 flex-shrink-0 overflow-hidden rounded-xl bg-slate-200">
+                  {item.type === "IMAGE" ? (
+                    <img src={item.preview} className="h-full w-full object-cover" alt="" />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center"><VideoIcon className="h-5 w-5 text-slate-400" /></div>
                   )}
                 </div>
-              ))}
-            </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-medium text-slate-700">{item.file.name}</p>
+                  <p className="text-[12px] text-slate-500">
+                    {item.finalSize
+                      ? <>{formatBytes(item.originalSize ?? item.file.size)} → <span className="font-medium text-emerald-700">{formatBytes(item.finalSize)}</span></>
+                      : formatBytes(item.originalSize ?? item.file.size)}
+                  </p>
+                  {item.status === "error" && <p className="truncate text-[12px] text-red-600">{item.error}</p>}
+                </div>
 
-            {queue.some((q) => q.status === "pending") && (
+                {item.status === "pending" && item.type === "IMAGE" && (
+                  <button
+                    onClick={() => toggleCompressed(idx)}
+                    className={`h-7 flex-shrink-0 rounded-full px-2.5 text-[11px] font-semibold ${item.compressed ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}`}
+                    title={item.compressed ? "Compressed — tap for full quality" : "Full quality — tap to compress"}
+                  >
+                    {item.compressed ? "Smaller" : "HD"}
+                  </button>
+                )}
+                {item.status === "compressing" && <Loader2 className="h-4 w-4 flex-shrink-0 animate-spin text-amber-500" />}
+                {item.status === "uploading" && <Loader2 className="h-4 w-4 flex-shrink-0 animate-spin text-emerald-500" />}
+                {item.status === "done" && <CheckCircle2 className="h-5 w-5 flex-shrink-0 text-emerald-500" />}
+                {item.status === "error" && <AlertCircle className="h-5 w-5 flex-shrink-0 text-red-500" />}
+                {item.status === "pending" && (
+                  <button onClick={() => removeFromQueue(idx)} aria-label="Remove"
+                    className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-white hover:text-slate-600">
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+
+            {pendingCount > 0 && (
               <button
                 onClick={uploadAll}
                 disabled={uploading}
-                className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-[13px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors"
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#0B1F14] text-[14px] font-semibold text-white disabled:opacity-60"
               >
-                {uploading ? (
-                  <><Loader2 className="h-4 w-4 animate-spin" />Processing…</>
-                ) : (
-                  <>
-                    <Upload className="h-4 w-4" />
-                    Upload {queue.filter((q) => q.status === "pending").length} file
-                    {queue.filter((q) => q.status === "pending").length !== 1 ? "s" : ""}
-                  </>
-                )}
+                {uploading
+                  ? <><Loader2 className="h-4 w-4 animate-spin" />Uploading…</>
+                  : <><Upload className="h-4 w-4" />Upload {pendingCount} file{pendingCount !== 1 ? "s" : ""}</>}
               </button>
             )}
           </div>
         )}
 
         {loading && (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-5 w-5 animate-spin text-slate-300" />
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+            {Array.from({ length: 6 }).map((_, i) => <div key={i} className="aspect-square animate-pulse rounded-xl bg-slate-100" />)}
           </div>
         )}
 
-        {/* Broker uploaded media */}
         {uploaded.length > 0 && (
           <div className="space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Uploaded by you
-            </p>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-              {uploaded.map((item) => (
-                <MediaTile
-                  key={item.id}
-                  item={item}
-                  selectionMode={selectionMode}
-                  selected={selectedIds.has(item.id)}
-                  onToggleSelect={() => toggleSelect(item.id)}
-                  onView={() => setLightbox(item)}
-                  editable={item.source === "BROKER_UPLOAD" && item.workspaceId === currentWorkspaceId}
-                />
-              ))}
-            </div>
+            <p className="text-[13px] font-semibold text-[#0B1F14]">Your uploads</p>
+            {renderGrid(uploaded, 0)}
           </div>
         )}
 
-        {/* WhatsApp ingested media */}
+        {shared.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-[13px] font-semibold text-[#0B1F14]">Shared by other realtors</p>
+            {renderGrid(shared, uploaded.length)}
+          </div>
+        )}
+
         {ingested.length > 0 && (
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                From WhatsApp
-              </p>
-              <span className="rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-semibold text-green-600">
-                Free
-              </span>
+              <p className="text-[13px] font-semibold text-[#0B1F14]">From WhatsApp</p>
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Doesn&apos;t use storage</span>
             </div>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-              {ingested.map((item) => (
-                <MediaTile
-                  key={item.id}
-                  item={item}
-                  selectionMode={selectionMode}
-                  selected={selectedIds.has(item.id)}
-                  onToggleSelect={() => toggleSelect(item.id)}
-                  onView={() => setLightbox(item)}
-                  editable={false}
-                />
-              ))}
-            </div>
+            {renderGrid(ingested, uploaded.length + shared.length)}
           </div>
         )}
       </div>
@@ -536,29 +391,40 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
       {/* Lightbox */}
       {lightbox && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-          onClick={() => setLightbox(null)}
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/90"
+          onClick={() => setLightboxIndex(null)}
+          onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX; }}
+          onTouchEnd={(e) => {
+            const d = touchStartX.current - e.changedTouches[0].clientX;
+            if (d > 50) next();
+            if (d < -50) prev();
+          }}
         >
-          <button
-            className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20 transition-colors"
-            onClick={() => setLightbox(null)}
-          >
+          <button onClick={() => setLightboxIndex(null)} aria-label="Close"
+            className="absolute right-4 top-[max(16px,env(safe-area-inset-top))] flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20">
             <X className="h-5 w-5" />
           </button>
+          {ordered.length > 1 && (
+            <span className="absolute left-1/2 top-[max(20px,env(safe-area-inset-top))] -translate-x-1/2 rounded-full bg-white/10 px-3 py-1 text-[12px] font-medium text-white">
+              {(lightboxIndex ?? 0) + 1} / {ordered.length}
+            </span>
+          )}
           {lightbox.type === "IMAGE" ? (
-            <img
-              src={lightbox.url}
-              className="max-h-[90vh] max-w-[90vw] rounded-xl object-contain"
-              onClick={(e) => e.stopPropagation()}
-              alt=""
-            />
+            <img src={lightbox.url} className="max-h-[85vh] max-w-[92vw] rounded-xl object-contain" onClick={(e) => e.stopPropagation()} alt="" />
           ) : (
-            <video
-              src={lightbox.url}
-              controls
-              className="max-h-[90vh] max-w-[90vw] rounded-xl"
-              onClick={(e) => e.stopPropagation()}
-            />
+            <video src={lightbox.url} controls className="max-h-[85vh] max-w-[92vw] rounded-xl" onClick={(e) => e.stopPropagation()} />
+          )}
+          {ordered.length > 1 && (
+            <>
+              <button onClick={(e) => { e.stopPropagation(); prev(); }} aria-label="Previous"
+                className="absolute left-3 top-1/2 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 sm:flex">
+                <ChevronLeft className="h-6 w-6" />
+              </button>
+              <button onClick={(e) => { e.stopPropagation(); next(); }} aria-label="Next"
+                className="absolute right-3 top-1/2 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 sm:flex">
+                <ChevronRight className="h-6 w-6" />
+              </button>
+            </>
           )}
         </div>
       )}
@@ -566,56 +432,39 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
       {/* Toast */}
       {toast && (
         <div className={[
-          "fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl px-4 py-3 text-[13px] font-medium text-white shadow-lg",
-          toast.ok ? "bg-emerald-600" : "bg-red-500",
+          "fixed left-1/2 z-[110] flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-white shadow-lg",
+          "bottom-[calc(5rem+env(safe-area-inset-bottom))] lg:bottom-6",
+          toast.ok ? "bg-[#0B1F14]" : "bg-red-600",
         ].join(" ")}>
-          {toast.ok ? <CheckCircle2 className="h-4 w-4" /> : <AlertCircle className="h-4 w-4" />}
+          {toast.ok ? <CheckCircle2 className="h-4 w-4 text-emerald-400" /> : <AlertCircle className="h-4 w-4" />}
           {toast.msg}
         </div>
       )}
 
-      {/* Floating bulk action bar */}
+      {/* Bulk action bar */}
       <div className={[
-        "fixed bottom-6 left-1/2 z-50 -translate-x-1/2",
-        "flex min-w-[320px] items-center gap-3 rounded-2xl",
-        "bg-[#0B1F14] px-5 py-3.5",
-        "border border-white/10 shadow-2xl",
-        "transition-all duration-300 ease-out",
-        selectedIds.size > 0
-          ? "translate-y-0 opacity-100 pointer-events-auto"
-          : "translate-y-6 opacity-0 pointer-events-none",
+        "fixed inset-x-3 z-40 flex items-center gap-3 rounded-2xl bg-[#0B1F14] px-4 py-3 shadow-2xl transition-all duration-300 ease-out",
+        "bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:inset-x-auto lg:bottom-6 lg:left-1/2 lg:min-w-[360px] lg:-translate-x-1/2",
+        selectedIds.size > 0 ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-4 opacity-0",
       ].join(" ")}>
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-[11px] font-bold text-white">
-          {selectedIds.size}
-        </span>
-        <span className="text-[13px] font-medium text-white/90">selected</span>
+        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-[12px] font-bold text-white">{selectedIds.size}</span>
+        <span className="text-[14px] font-medium text-white/90">selected</span>
         <div className="ml-auto flex items-center gap-1.5">
           {canonicalPropertyId && (
             <>
-              <button
-                onClick={() => bulkSetShared(true)}
-                disabled={bulkLoading}
-                title="Share to community"
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/70 hover:bg-white/20 hover:text-white transition-colors disabled:opacity-50"
-              >
-                <Share2 className="h-3.5 w-3.5" />
+              <button onClick={() => bulkSetShared(true)} disabled={bulkLoading} title="Share with other realtors" aria-label="Share with other realtors"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 disabled:opacity-50">
+                <Users className="h-4 w-4" />
               </button>
-              <button
-                onClick={() => bulkSetShared(false)}
-                disabled={bulkLoading}
-                title="Make private"
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/70 hover:bg-white/20 hover:text-white transition-colors disabled:opacity-50"
-              >
-                <EyeOff className="h-3.5 w-3.5" />
+              <button onClick={() => bulkSetShared(false)} disabled={bulkLoading} title="Make private" aria-label="Make private"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 disabled:opacity-50">
+                <EyeOff className="h-4 w-4" />
               </button>
             </>
           )}
-          <button
-            onClick={bulkDelete}
-            disabled={bulkLoading}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-red-500 hover:bg-red-600 px-3 py-1.5 text-[12.5px] font-semibold text-white disabled:opacity-50 transition-colors"
-          >
-            {bulkLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+          <button onClick={bulkDelete} disabled={bulkLoading}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-red-500 px-3.5 text-[13px] font-semibold text-white hover:bg-red-600 disabled:opacity-50">
+            {bulkLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
             Delete
           </button>
         </div>
@@ -624,69 +473,50 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
   );
 }
 
-/* ─── Media Tile ─────────────────────────────────────────── */
-
 function MediaTile({
   item, selectionMode, selected, onToggleSelect, onView, editable,
 }: {
-  item:           MediaItem;
-  selectionMode:  boolean;
-  selected:       boolean;
+  item: MediaItem;
+  selectionMode: boolean;
+  selected: boolean;
   onToggleSelect: () => void;
-  onView:         () => void;
-  editable:       boolean;
+  onView: () => void;
+  editable: boolean;
 }) {
   return (
     <div
       className={[
-        "group relative aspect-square overflow-hidden rounded-xl bg-slate-100 cursor-pointer transition-all",
-        selected ? "ring-2 ring-emerald-500" : "",
-        selectionMode && !editable ? "opacity-50 cursor-not-allowed" : "",
+        "group relative aspect-square cursor-pointer overflow-hidden rounded-xl bg-slate-100 transition-all",
+        selected ? "ring-2 ring-emerald-500 ring-offset-2" : "",
+        selectionMode && !editable ? "cursor-not-allowed opacity-40" : "",
       ].join(" ")}
       onClick={() => {
-        if (selectionMode) {
-          if (editable) onToggleSelect();
-        } else {
-          onView();
-        }
+        if (selectionMode) { if (editable) onToggleSelect(); }
+        else onView();
       }}
     >
       {item.type === "IMAGE" ? (
-        <img
-          src={item.url}
-          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-          alt=""
-        />
+        <img src={item.url} className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105" alt="" loading="lazy" />
       ) : (
         <div className="flex h-full w-full items-center justify-center bg-slate-800">
-          <VideoIcon className="h-8 w-8 text-white/60" />
+          <VideoIcon className="h-8 w-8 text-white/70" />
         </div>
       )}
 
-      {/* Selection checkbox */}
-      {selectionMode && editable &&(
-        <div className={[
-          "absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full border-2 transition-all",
-          selected
-            ? "border-emerald-500 bg-emerald-500 text-white"
-            : "border-white bg-black/30 text-transparent",
+      {selectionMode && editable && (
+        <span className={[
+          "absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full border-2 transition-all",
+          selected ? "border-emerald-500 bg-emerald-500 text-white" : "border-white bg-black/25",
         ].join(" ")}>
-          {selected && <Check className="h-3 w-3" />}
-        </div>
+          {selected && <Check className="h-3.5 w-3.5" />}
+        </span>
       )}
 
-      <div className="absolute left-1.5 top-1.5 flex flex-col gap-1">
-        {item.isShared && (
-          <span className="rounded-md bg-emerald-500 px-1.5 py-0.5 text-[9px] font-bold text-white">
-            SHARED
-          </span>
-        )}
-        {item.isCompressed && (
-          <span className="rounded-md bg-slate-700/70 px-1.5 py-0.5 text-[9px] font-bold text-white">
-            WEBP
-          </span>
-        )}
-      </div>
+      {item.isShared && (
+        <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur">
+          <Share2 className="h-2.5 w-2.5" /> Shared
+        </span>
+      )}
     </div>
   );
 }

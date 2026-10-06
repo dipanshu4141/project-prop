@@ -77,7 +77,7 @@ function SkeletonRow() {
 export function AgentList() {
   const [page,           setPage]           = useState(1);
   const [limit]                             = useState(8);
-  const [sortBy,         setSortBy]         = useState("createdAt");
+  const [sortBy,         setSortBy]         = useState("propertyCount");
   const [sortOrder,      setSortOrder]      = useState<"asc" | "desc">("desc");
   const [query,          setQuery]          = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -168,7 +168,7 @@ export function AgentList() {
         {/* Meta info */}
         {meta?.total > 0 && (
           <p className="text-[12.5px] text-slate-400">
-            <span className="font-semibold text-slate-700">{meta.total}</span> agents
+            <span className="font-semibold text-slate-700">{meta.total}</span> realtors
           </p>
         )}
       </div>

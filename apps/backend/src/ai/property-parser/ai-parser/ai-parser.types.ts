@@ -7,6 +7,7 @@
 
 export interface AiProperty {
   listingType: 'RENT' | 'SALE';
+  transactionType: 'RENT' | 'SALE' | 'HEAVY_DEPOSIT' | 'PG' | 'LEASE';
   propertyCategory: 'RESIDENTIAL' | 'COMMERCIAL';
   propertySubType: string;
 
@@ -37,9 +38,42 @@ export interface AiContactBlock {
   contacts: string[];
 }
 
+export type RequirementIntent = 'LISTING' | 'REQUIREMENT' | 'MIXED' | 'NOISE';
+export type ChainPolicyValue = 'DIRECT' | 'PLUS_ONE' | 'NO_PLUS_ONE' | 'UNKNOWN';
+export type BudgetConfidence = 'LOW' | 'MED' | 'HIGH';
+
+export interface AiRequirement {
+transactionType: 'RENT' | 'SALE' | 'HEAVY_DEPOSIT' | 'PG' | 'LEASE';
+propertyType: 'RESIDENTIAL' | 'COMMERCIAL';
+propertySubType: string | null;
+
+bhkMin: number | null;
+bhkMax: number | null;
+
+budgetMin: number | null;
+budgetMax: number | null;
+budgetConfidence: BudgetConfidence;
+
+localities: string[];
+
+carpetMin: number | null;
+carpetMax: number | null;
+
+furnishing: 'UNFURNISHED' | 'SEMI_FURNISHED' | 'FULLY_FURNISHED' | null;
+possessionBy: string | null;
+urgency: 'NORMAL' | 'URGENT' | 'VERY_URGENT';
+
+constraints: string[];
+clientProfile: string | null;
+phones: string[];
+}
+
 export interface AiParseResult {
-  properties: AiProperty[];
-  contactBlock: AiContactBlock;
+intent: RequirementIntent;
+chainPolicy: ChainPolicyValue;
+properties: AiProperty[];
+requirements: AiRequirement[];
+contactBlock: AiContactBlock;
 }
 
 // ── Service outcome ───────────────────────────────────────────

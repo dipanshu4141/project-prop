@@ -324,7 +324,11 @@ import { buildExtractionPrompt } from './extract-property.prompt';
 import {
   AiParseResult,
   AiProperty,
+  AiRequirement,
   ParseOutcome,
+  RequirementIntent,
+  ChainPolicyValue,
+  BudgetConfidence,
 } from './ai-parser.types';
 import { PreClassifiedResult } from '../../../modules/messages/pre-classifier.service';
 
@@ -333,8 +337,12 @@ export type {
   AiParseResult,
   AiContactBlock,
   AiProperty,
+  AiRequirement,
   ParseOutcome,
   ParseFailureReason,
+  RequirementIntent,
+  ChainPolicyValue,
+  BudgetConfidence,
 } from './ai-parser.types';
 
 // ── Constants ────────────────────────────────────────────────
@@ -349,10 +357,14 @@ const VALID_URGENCY = new Set(['NORMAL', 'URGENT', 'VERY_URGENT']);
 const VALID_LISTING_TYPES = new Set(['RENT', 'SALE']);
 const VALID_PROPERTY_CATEGORIES = new Set(['RESIDENTIAL', 'COMMERCIAL']);
 const VALID_TENANT_TYPES = new Set(['BACHELORS', 'FAMILY', 'GIRLS', 'BOYS', 'ANY']);
+// No religion/caste/community codes — product rule.
 const VALID_TENANT_RESTRICTIONS = new Set([
-  'ONLY_HINDU', 'ONLY_MUSLIM', 'ONLY_JAIN', 'ONLY_VEGETARIAN',
-  'NO_PETS', 'WORKING_PROFESSIONALS', 'ONLY_MARRIED', 'ONLY_GUJARATI',
+  'ONLY_VEGETARIAN', 'NO_PETS', 'WORKING_PROFESSIONALS', 'ONLY_MARRIED',
 ]);
+const VALID_INTENTS = new Set(['LISTING', 'REQUIREMENT', 'MIXED', 'NOISE']);
+const VALID_CHAIN_POLICIES = new Set(['DIRECT', 'PLUS_ONE', 'NO_PLUS_ONE', 'UNKNOWN']);
+const VALID_TRANSACTION_TYPES = new Set(['RENT', 'SALE', 'HEAVY_DEPOSIT', 'PG', 'LEASE']);
+const VALID_BUDGET_CONFIDENCE = new Set(['LOW', 'MED', 'HIGH']);
 
 // ── Service ──────────────────────────────────────────────────
 
@@ -508,6 +520,7 @@ export class AiParserService {
     const p = parsed as Record<string, unknown>;
 
     if (!Array.isArray(p.properties)) return false;
+    if (p.requirements !== undefined && !Array.isArray(p.requirements)) return false;
 
     if (
       !p.contactBlock ||
@@ -523,8 +536,25 @@ export class AiParserService {
   // ── Sanitization & normalization ──────────────────────────
 
   private sanitize(raw: AiParseResult): AiParseResult {
+    const rawAny = raw as any;
+
+    const intent: RequirementIntent = VALID_INTENTS.has(rawAny.intent)
+      ? rawAny.intent
+      : raw.properties.length
+        ? 'LISTING'
+        : (Array.isArray(rawAny.requirements) && rawAny.requirements.length ? 'REQUIREMENT' : 'NOISE');
+
+    const chainPolicy: ChainPolicyValue = VALID_CHAIN_POLICIES.has(rawAny.chainPolicy)
+      ? rawAny.chainPolicy
+      : 'UNKNOWN';
+
     return {
+      intent,
+      chainPolicy,
       properties: raw.properties.map((p) => this.sanitizeProperty(p)),
+      requirements: Array.isArray(rawAny.requirements)
+        ? rawAny.requirements.map((r: AiRequirement) => this.sanitizeRequirement(r))
+        : [],
       contactBlock: {
         firmName: this.sanitizeShortString(raw.contactBlock.firmName),
         agentName: this.sanitizeAgentName(raw.contactBlock.agentName),
@@ -539,6 +569,9 @@ export class AiParserService {
     return {
       // Enum fields — fall back to safe defaults if AI hallucinates a value
       listingType: VALID_LISTING_TYPES.has(p.listingType) ? p.listingType : 'RENT',
+      transactionType: VALID_TRANSACTION_TYPES.has(p.transactionType)
+        ? p.transactionType
+        : (VALID_LISTING_TYPES.has(p.listingType) ? (p.listingType as any) : 'RENT'),
       propertyCategory: VALID_PROPERTY_CATEGORIES.has(p.propertyCategory)
         ? p.propertyCategory
         : 'RESIDENTIAL',
@@ -574,6 +607,68 @@ export class AiParserService {
 
       // Confidence clamped to [0, 1]
       confidence: Math.min(1, Math.max(0, Number(p.confidence) || 0)),
+    };
+  }
+
+  private sanitizeRequirement(r: AiRequirement): AiRequirement {
+    const transactionType = VALID_TRANSACTION_TYPES.has(r.transactionType)
+      ? r.transactionType
+      : 'RENT';
+    const propertyType = VALID_PROPERTY_CATEGORIES.has(r.propertyType)
+      ? r.propertyType
+      : 'RESIDENTIAL';
+
+    let budgetMin = this.sanitizeNumber(r.budgetMin);
+    let budgetMax = this.sanitizeNumber(r.budgetMax);
+    if (budgetMin !== null && budgetMax !== null && budgetMin > budgetMax) {
+      [budgetMin, budgetMax] = [budgetMax, budgetMin];
+    }
+
+    let budgetConfidence: BudgetConfidence = VALID_BUDGET_CONFIDENCE.has(r.budgetConfidence)
+      ? r.budgetConfidence
+      : 'LOW';
+
+    const probe = budgetMax ?? budgetMin;
+    if (probe !== null) {
+      if (transactionType === 'RENT' && (probe < 3_000 || probe > 1_000_000)) budgetConfidence = 'LOW';
+      if (transactionType === 'SALE' && probe < 1_500_000) budgetConfidence = 'LOW';
+    }
+
+    return {
+      transactionType,
+      propertyType,
+      propertySubType: this.sanitizeShortString(r.propertySubType),
+
+      bhkMin: this.sanitizeNumber(r.bhkMin),
+      bhkMax: this.sanitizeNumber(r.bhkMax),
+
+      budgetMin,
+      budgetMax,
+      budgetConfidence,
+
+      localities: Array.isArray(r.localities)
+        ? r.localities
+            .map((l) => this.sanitizeShortString(l))
+            .filter((l): l is string => l !== null)
+        : [],
+
+      carpetMin: this.sanitizeNumber(r.carpetMin),
+      carpetMax: this.sanitizeNumber(r.carpetMax),
+
+      furnishing: r.furnishing && VALID_FURNISHING.has(r.furnishing) ? r.furnishing : null,
+      possessionBy: this.sanitizeShortString(r.possessionBy),
+      urgency: VALID_URGENCY.has(r.urgency) ? r.urgency : 'NORMAL',
+
+      constraints: Array.isArray(r.constraints)
+        ? r.constraints
+            .map((c) => this.sanitizeShortString(c))
+            .filter((c): c is string => c !== null)
+        : [],
+      clientProfile: this.sanitizeShortString(r.clientProfile),
+
+      phones: Array.isArray(r.phones)
+        ? r.phones.map((p) => this.normalizePhone(p)).filter((p): p is string => p !== null)
+        : [],
     };
   }
 

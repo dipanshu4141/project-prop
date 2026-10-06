@@ -1,41 +1,71 @@
-// apps/dashboard/src/components/v2/property/PropertySectionTabs.tsx
 'use client';
 
 import { useState } from 'react';
-import { FileText, Image } from 'lucide-react';
+import useSWR from 'swr';
+import { fetcher } from '@/lib/fetcher';
+import { FileText, Image, Sparkles } from 'lucide-react';
 
 interface Props {
-  detailsContent: React.ReactNode;
-  mediaContent:   React.ReactNode;
-  mediaCount:     number;
+  listingId:        string;
+  detailsContent:   React.ReactNode;
+  mediaContent:     React.ReactNode;
+  matchingContent:  React.ReactNode;
+  mediaCount:       number;
 }
 
-export function PropertySectionTabs({ detailsContent, mediaContent, mediaCount }: Props) {
-  const [tab, setTab] = useState<'details' | 'media'>('details');
+export function PropertySectionTabs({ listingId, detailsContent, mediaContent, matchingContent, mediaCount }: Props) {
+  const [tab, setTab] = useState<'details' | 'media' | 'matches'>('details');
+
+  // Lightweight count-only fetch so the badge shows before the tab is opened.
+  // Same endpoint MatchingRequirements itself uses — SWR dedupes the request.
+  const { data } = useSWR<{ recommended: unknown[]; weaker: unknown[]; inProgress: unknown[] }>(
+    `/api/catalog/requirements/for-listing/${listingId}`,
+    fetcher,
+    { revalidateOnFocus: false },
+  );
+  const matchCount = data ? data.recommended.length + data.weaker.length + data.inProgress.length : null;
+
+  const tabs = [
+    { key: 'details' as const,  label: 'Details',  icon: FileText,  count: null },
+    { key: 'media'   as const,  label: 'Media',    icon: Image,     count: mediaCount },
+    { key: 'matches' as const,  label: 'Matches',  icon: Sparkles,  count: matchCount },
+  ];
 
   return (
     <div className="space-y-3">
-      {/* Tab bar */}
-      <div className="flex gap-1 bg-white border border-slate-100 rounded-xl p-1 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
-        {[
-          { key: 'details', label: 'Details', icon: FileText,  count: null       },
-          { key: 'media',   label: 'Media',   icon: Image,     count: mediaCount },
-        ].map(t => (
-          <button key={t.key} onClick={() => setTab(t.key as any)}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[12.5px] font-semibold transition-colors ${tab === t.key ? 'bg-[#0B1F14] text-white' : 'text-slate-400 hover:text-slate-600'}`}>
-            <t.icon className="h-3.5 w-3.5" />
-            {t.label}
-            {t.count != null && (
-              <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${tab === t.key ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
-                {t.count}
-              </span>
-            )}
-          </button>
-        ))}
+      <div role="tablist" className="grid grid-cols-3 rounded-xl bg-slate-200/60 p-1">
+        {tabs.map((t) => {
+          const active = tab === t.key;
+          return (
+            <button
+              key={t.key}
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(t.key)}
+              className={[
+                'flex h-9 items-center justify-center gap-1.5 rounded-lg text-[13px] font-semibold transition-all',
+                active ? 'bg-white text-[#0B1F14] shadow-sm' : 'text-slate-500 hover:text-slate-700',
+              ].join(' ')}
+            >
+              <t.icon className="h-4 w-4" strokeWidth={1.75} />
+              {t.label}
+              {t.count != null && t.count > 0 && (
+                <span className={[
+                  'rounded-full px-1.5 text-[11px]',
+                  active ? 'bg-emerald-100 text-emerald-800' : 'bg-white/70 text-slate-500',
+                  t.key === 'matches' ? (active ? 'bg-indigo-100 text-indigo-800' : 'bg-white/70 text-indigo-600') : '',
+                ].join(' ')}>
+                  {t.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {tab === 'details' && detailsContent}
       {tab === 'media'   && mediaContent}
+      {tab === 'matches' && matchingContent}
     </div>
   );
 }

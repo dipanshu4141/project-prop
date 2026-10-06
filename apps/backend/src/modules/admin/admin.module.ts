@@ -7,10 +7,9 @@ import { AdminSubscriptionsService } from './admin-subscriptions.service';
 import { AdminAuditService }         from './admin-audit.service';
 import { HealthService }             from './health.service';   // ← add
 import { PrismaModule }              from '../../core/prisma/prisma.module';
-import { DedupModule } from '../dedup/dedup.module';
 
 @Module({
-  imports:     [PrismaModule, DedupModule],
+  imports:     [PrismaModule],
   controllers: [AdminController],
   providers: [
     AdminPropertiesService,

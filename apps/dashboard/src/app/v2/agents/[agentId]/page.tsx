@@ -4,8 +4,6 @@ import { unwrap } from "@/lib/unwrap";
 import Link from "next/link";
 import { ChevronLeft, Phone, MessageSquare, Building2, Calendar } from "lucide-react";
 import { AgentPropertiesSection } from "@/components/v2/agents/AgentPropertiesSection";
-import { AgentMergeButton } from "@/components/v2/agents/AgentMergeButton";
-import { EditAgentButton } from "@/components/v2/agents/EditAgentButton";
 
 /* ------------------------------------------------------------------ */
 /* TYPES                                                               */
@@ -26,7 +24,9 @@ type AgentResponse = {
   firmName?: string | null;
   phones: string[];
   properties: AgentProperty[];
+  requirementsCount: number;
   createdAt: string;
+  lastSeenAt: string;
 };
 
 /* ------------------------------------------------------------------ */
@@ -61,9 +61,9 @@ export default async function AgentDetailPage({
   const primaryPhone = agent.phones[0] ?? null;
 
   const stats = [
-    { label: "Properties",  value: agent.properties.length, icon: Building2 },
-    { label: "Phone numbers", value: agent.phones.length,  icon: Phone      },
-    { label: "Since",        value: new Date(agent.createdAt).getFullYear(), icon: Calendar },
+    { label: "Listings",     value: agent.properties.length, icon: Building2 },
+    { label: "Requirements", value: agent.requirementsCount, icon: Phone     },
+    { label: "First seen",   value: new Date(agent.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" }), icon: Calendar },
   ];
 
   return (
@@ -76,7 +76,7 @@ export default async function AgentDetailPage({
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:border-slate-300 hover:bg-slate-50 transition-colors"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
-          Agents
+          Realtors
         </Link>
 
         <p className="absolute left-1/2 -translate-x-1/2 text-[13px] font-semibold text-slate-700 truncate max-w-xs">
@@ -105,8 +105,7 @@ export default async function AgentDetailPage({
               </a>
             </>
           )}
-          <EditAgentButton agent={agent} />
-          <AgentMergeButton agent={agent} />
+
         </div>
       </div>
 
@@ -153,7 +152,7 @@ export default async function AgentDetailPage({
           <div className="col-span-12 lg:col-span-8">
             <div className="rounded-2xl bg-white border border-slate-100 shadow-[0_1px_3px_rgba(0,0,0,0.06)] overflow-hidden">
               <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-                <p className="text-[13px] font-semibold text-slate-800">Linked properties</p>
+                <p className="text-[13px] font-semibold text-slate-800">Listings posted</p>
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-500">
                   {agent.properties.length}
                 </span>

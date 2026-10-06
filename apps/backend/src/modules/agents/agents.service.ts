@@ -1,346 +1,132 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { Agent, Prisma } from '@prisma/client';
+
+/** A realtor = a phone number seen on catalog listings. No separate agent table to keep in sync. */
+
+function last10(raw: string | null | undefined): string | null {
+  const d = String(raw ?? '').replace(/\D/g, '').slice(-10);
+  return d.length === 10 ? d : null;
+}
+
+function variants(phone: string): string[] {
+  return [phone, `91${phone}`, `+91${phone}`];
+}
+
+const SORTS: Record<string, string> = {
+  propertyCount: '"propertyCount"',
+  name:          'name',
+  firmName:      '"firmName"',
+  createdAt:     '"lastSeenAt"', // the table's date column shows "Last active"
+};
 
 @Injectable()
 export class AgentsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  /* ================================================================
-   * RESOLVE — follows merge chain to canonical agent
-   * ================================================================ */
-
-  async getResolvedAgent(agentId: string): Promise<Agent> {
-    const agent = await this.prisma.agent.findUnique({
-      where: { id: agentId },
-      include: { phones: true },
-    });
-    if (!agent) throw new NotFoundException('Agent not found');
-    if (agent.mergedIntoId) return this.getResolvedAgent(agent.mergedIntoId);
-    return agent;
+  private visible(workspaceId: string): Prisma.ListingWhereInput {
+    return { OR: [{ visibility: 'PUBLIC' }, { visibility: 'PRIVATE', ownerWorkspaceId: workspaceId }] };
   }
-
-  /* ================================================================
-   * LIST
-   * ================================================================ */
 
   async getAgentsList(
     workspaceId: string,
-    params: {
-      page?:      number;
-      limit?:     number;
-      sortBy?:    'createdAt' | 'name' | 'firmName' | 'propertyCount';
-      sortOrder?: 'asc' | 'desc';
-      q?:         string;
-    },
+    params: { page?: number; limit?: number; sortBy?: string; sortOrder?: 'asc' | 'desc'; q?: string },
   ) {
-    const page      = Math.max(params.page ?? 1, 1);
-    const limit     = Math.min(Math.max(params.limit ?? 10, 1), 100);
-    const skip      = (page - 1) * limit;
-    const sortBy    = params.sortBy    ?? 'createdAt';
-    const sortOrder = params.sortOrder ?? 'desc';
+    const page = Math.max(Number(params.page) || 1, 1);
+    const limit = Math.min(Math.max(Number(params.limit) || 10, 1), 100);
+    const sortBy = SORTS[params.sortBy ?? ''] ? params.sortBy! : 'propertyCount';
+    const dir = params.sortOrder === 'asc' ? 'ASC' : 'DESC';
+    const q = (params.q ?? '').trim();
+    const qDigits = q.replace(/\D/g, '');
 
-    const where: Prisma.AgentWhereInput = {
-      workspaceId,           // ← workspace guard
-      mergedIntoId: null,
-      ...(params.q
-        ? {
-            OR: [
-              { name:     { contains: params.q, mode: 'insensitive' } },
-              { firmName: { contains: params.q, mode: 'insensitive' } },
-              { phones:   { some: { phone: { contains: params.q } } } },
-            ],
-          }
-        : {}),
-    };
+    // Whitelisted identifiers only — never user text in Prisma.raw.
+    const orderSql = Prisma.raw(`${SORTS[sortBy]} ${dir} NULLS LAST, phone ASC`);
+    const filterSql = q
+      ? Prisma.sql`WHERE (name ILIKE ${'%' + q + '%'} OR "firmName" ILIKE ${'%' + q + '%'}
+                    ${qDigits.length >= 3 ? Prisma.sql`OR phone LIKE ${'%' + qDigits + '%'}` : Prisma.empty})`
+      : Prisma.empty;
 
-    const orderBy: Prisma.AgentOrderByWithRelationInput =
-      sortBy === 'name'          ? { name:          sortOrder } :
-      sortBy === 'firmName'      ? { firmName:       sortOrder } :
-      sortBy === 'propertyCount' ? { propertyCount:  sortOrder } :
-                                   { createdAt:      sortOrder };
+    const base = Prisma.sql`
+      WITH phones AS (
+        SELECT right(regexp_replace(p, '\\D', '', 'g'), 10) AS phone,
+               l.id, l."agentName", l."firmName", l."lastSeenAt", l."firstSeenAt"
+        FROM "Listing" l,
+             unnest(CASE WHEN cardinality(l.contacts) > 0 THEN l.contacts ELSE ARRAY[l."senderContact"] END) AS p
+        WHERE p IS NOT NULL
+          AND (l.visibility = 'PUBLIC' OR l."ownerWorkspaceId" = ${workspaceId})
+      ),
+      realtors AS (
+        SELECT phone,
+               (array_agg("agentName" ORDER BY "lastSeenAt" DESC) FILTER (WHERE "agentName" IS NOT NULL))[1] AS name,
+               (array_agg("firmName"  ORDER BY "lastSeenAt" DESC) FILTER (WHERE "firmName"  IS NOT NULL))[1] AS "firmName",
+               count(DISTINCT id)::int AS "propertyCount",
+               max("lastSeenAt") AS "lastSeenAt"
+        FROM phones
+        WHERE length(phone) = 10
+        GROUP BY phone
+      )`;
 
-    const [rows, total] = await this.prisma.$transaction([
-      this.prisma.agent.findMany({
-        where,
-        include:  { phones: true },
-        orderBy,
-        skip,
-        take: limit,
-      }),
-      this.prisma.agent.count({ where }),
+    const [rows, totalRows] = await Promise.all([
+      this.prisma.$queryRaw<{ phone: string; name: string | null; firmName: string | null; propertyCount: number; lastSeenAt: Date }[]>`
+        ${base} SELECT * FROM realtors ${filterSql} ORDER BY ${orderSql} LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
+      this.prisma.$queryRaw<{ n: number }[]>`${base} SELECT count(*)::int AS n FROM realtors ${filterSql}`,
     ]);
-
-    const items = rows.map((a) => ({
-      id:            a.id,
-      name:          a.name,
-      firmName:      a.firmName,
-      primaryPhone:  a.phones[0]?.phone ?? null,
-      phoneCount:    a.phones.length,
-      propertyCount: a.propertyCount,
-      createdAt:     a.createdAt,
-    }));
+    const total = totalRows[0]?.n ?? 0;
 
     return {
-      items,
-      meta: {
-        page, limit, total,
-        totalPages: Math.ceil(total / limit),
-        sortBy, sortOrder,
-        q: params.q ?? '',
-      },
+      items: rows.map((r) => ({
+        id: r.phone,
+        name: r.name,
+        firmName: r.firmName,
+        primaryPhone: r.phone,
+        phoneCount: 1,
+        propertyCount: r.propertyCount,
+        createdAt: r.lastSeenAt,
+      })),
+      meta: { page, limit, total, totalPages: Math.ceil(total / limit), sortBy, sortOrder: dir.toLowerCase(), q },
     };
   }
 
-  /* ================================================================
-   * GET SINGLE
-   * ================================================================ */
+  async getAgentById(workspaceId: string, id: string) {
+    const phone = last10(id);
+    if (!phone) throw new NotFoundException('Realtor not found');
+    const v = variants(phone);
 
-  async getAgentById(workspaceId: string, agentId: string) {
-    const resolved = await this.getResolvedAgent(agentId);
-
-    const fullAgent = await this.prisma.agent.findFirst({
-      where: { id: resolved.id, workspaceId },   // ← workspace guard
-      include: {
-        phones: true,
-        listingAgents: {                          // was propertyAgents
-          include: { listing: true },
-        },
+    const listings = await this.prisma.listing.findMany({
+      where: { AND: [this.visible(workspaceId), { OR: [{ contacts: { hasSome: v } }, { senderContact: { in: v } }] }] },
+      orderBy: { lastSeenAt: 'desc' },
+      take: 100,
+      select: {
+        id: true, city: true, area: true, price: true, bhk: true, propertySubType: true, listingType: true,
+        agentName: true, firmName: true, firstSeenAt: true, lastSeenAt: true,
       },
     });
+    if (listings.length === 0) throw new NotFoundException('Realtor not found');
 
-    if (!fullAgent) throw new NotFoundException('Agent not found');
+    const requirementsCount = await this.prisma.requirement.count({
+      where: {
+        phones: { hasSome: v },
+        OR: [{ visibility: 'PUBLIC' }, { visibility: 'PRIVATE', ownerWorkspaceId: workspaceId }],
+      },
+    });
 
     return {
-      id:         fullAgent.id,
-      name:       fullAgent.name,
-      firmName:   fullAgent.firmName,
-      phones:     fullAgent.phones.map((p) => p.phone),
-      properties: fullAgent.listingAgents.map((la) => la.listing),
-      createdAt:  fullAgent.createdAt,
+      id: phone,
+      name: listings.find((l) => l.agentName)?.agentName ?? null,
+      firmName: listings.find((l) => l.firmName)?.firmName ?? null,
+      phones: [phone],
+      properties: listings.map((l) => ({
+        id: l.id,
+        city: l.city,
+        area: l.area,
+        price: l.price != null ? l.price.toString() : null,
+        bhk: l.bhk,
+        propertySubType: l.propertySubType,
+        listingType: l.listingType,
+      })),
+      requirementsCount,
+      createdAt: listings.reduce((min, l) => (l.firstSeenAt < min ? l.firstSeenAt : min), listings[0].firstSeenAt),
+      lastSeenAt: listings[0].lastSeenAt,
     };
-  }
-
-  /* ================================================================
-   * GET AGENT PROPERTIES / LISTINGS
-   * ================================================================ */
-
-  async getAgentProperties(
-    workspaceId: string,
-    agentId:     string,
-    query:       any,
-  ) {
-    const normalize = (v?: string) => v?.toUpperCase();
-
-    const where: Prisma.WorkspaceListingWhereInput = {
-      workspaceId,                               // ← workspace guard
-      listingAgents: { some: { agentId } },      // was propertyAgents
-    };
-
-    if (query.q) {
-      where.OR = [
-        { city:     { contains: query.q, mode: 'insensitive' } },
-        { area:     { contains: query.q, mode: 'insensitive' } },
-        { building: { contains: query.q, mode: 'insensitive' } },
-      ];
-    }
-
-    if (query.minPrice || query.maxPrice) {
-      where.price = {};
-      if (query.minPrice) where.price.gte = BigInt(query.minPrice);
-      if (query.maxPrice) where.price.lte = BigInt(query.maxPrice);
-    }
-
-    if (query.bhk)              where.bhk          = { in: query.bhk.split(',') };
-    if (query.listingType)      where.listingType   = normalize(query.listingType)   as any;
-    if (query.propertyCategory) where.propertyCategory = normalize(query.propertyCategory) as any;
-
-    if (query.furnishing) {
-      where.furnishing = { in: query.furnishing.split(',').map((v: string) => normalize(v)) as any };
-    }
-
-    if (query.tenantTypes) {
-      where.tenantTypes = { hasSome: query.tenantTypes.split(',').map((v: string) => normalize(v)) as any };
-    }
-
-    if (query.fromDate || query.toDate) {
-      where.createdAt = {};
-      if (query.fromDate) where.createdAt.gte = new Date(query.fromDate);
-      if (query.toDate)   where.createdAt.lte = new Date(query.toDate);
-    }
-
-    return this.prisma.workspaceListing.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-    });
-  }
-
-  /* ================================================================
-   * CREATE
-   * ================================================================ */
-
-  async createAgent(
-    workspaceId: string,
-    dto: {
-      name?:     string | null;
-      firmName?: string | null;
-      phones:    string[];
-    },
-  ) {
-    if (!Array.isArray(dto.phones) || dto.phones.length === 0) {
-      throw new Error('At least one phone number is required');
-    }
-
-    // Look for existing agent in this workspace with any of these phones
-    for (const phone of dto.phones) {
-      const existing = await this.prisma.agentPhone.findFirst({
-        where: { phone, agent: { workspaceId } },   // ← workspace-scoped
-        include: { agent: true },
-      });
-      if (existing) return existing.agent;
-    }
-
-    return this.prisma.agent.create({
-      data: {
-        workspaceId,
-        name:     dto.name     ?? null,
-        firmName: dto.firmName ?? null,
-        phones:   { create: dto.phones.map((p) => ({ phone: p })) },
-      },
-    });
-  }
-
-  /* ================================================================
-   * UPDATE
-   * ================================================================ */
-
-  async updateAgent(
-    workspaceId: string,
-    agentId:     string,
-    dto: {
-      name?:     string | null;
-      firmName?: string | null;
-      phones?:   string[];
-    },
-  ) {
-    const agent = await this.getResolvedAgent(agentId);
-
-    // Guard: agent must belong to this workspace
-    if ((agent as any).workspaceId !== workspaceId) {
-      throw new NotFoundException('Agent not found');
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      await tx.agent.update({
-        where: { id: agent.id },
-        data: {
-          name:     dto.name     ?? undefined,
-          firmName: dto.firmName ?? undefined,
-        },
-      });
-
-      if (Array.isArray(dto.phones)) {
-        const normalized = [...new Set(dto.phones.map((p) => p.trim()))];
-
-        const existingPhones = await tx.agentPhone.findMany({
-          where: { agentId: agent.id },
-        });
-
-        const existingSet  = new Set(existingPhones.map((p) => p.phone));
-        const incomingSet  = new Set(normalized);
-        const phonesToRemove = existingPhones.filter((p) => !incomingSet.has(p.phone)).map((p) => p.phone);
-        const phonesToAdd    = normalized.filter((p) => !existingSet.has(p));
-
-        // Conflict check — within same workspace only
-        if (phonesToAdd.length > 0) {
-          const conflicts = await tx.agentPhone.findMany({
-            where: {
-              phone:   { in: phonesToAdd },
-              agentId: { not: agent.id },
-              agent:   { workspaceId },       // ← workspace-scoped conflict check
-            },
-            include: { agent: true },
-          });
-
-          if (conflicts.length > 0) {
-            throw new Error(
-              `Phone conflict: ${conflicts.map((c) => `${c.phone} (agent ${c.agentId})`).join(', ')}`,
-            );
-          }
-        }
-
-        if (phonesToRemove.length > 0) {
-          await tx.agentPhone.deleteMany({
-            where: { agentId: agent.id, phone: { in: phonesToRemove } },
-          });
-        }
-
-        for (const phone of phonesToAdd) {
-          await tx.agentPhone.create({ data: { agentId: agent.id, phone } });
-        }
-      }
-
-      return this.getResolvedAgent(agent.id);
-    });
-  }
-
-  /* ================================================================
-   * MERGE
-   * ================================================================ */
-
-  async mergeAgents(
-    workspaceId: string,
-    sourceId:    string,
-    targetId:    string,
-    reason?:     string,
-  ) {
-    if (sourceId === targetId) throw new Error('Cannot merge agent into itself');
-
-    await this.prisma.$transaction(async (tx) => {
-      const source = await tx.agent.findFirst({
-        where: { id: sourceId, workspaceId },    // ← workspace guard
-        include: { phones: true },
-      });
-
-      const target = await tx.agent.findFirst({
-        where: { id: targetId, workspaceId },    // ← workspace guard
-      });
-
-      if (!source || !target) throw new Error('Agent not found');
-      if (source.isMerged)    throw new Error('Source agent already merged');
-
-      // Move phones
-      for (const p of source.phones) {
-        await tx.agentPhone.upsert({
-          where:  { agentId_phone: { agentId: targetId, phone: p.phone } },
-          update: { agentId: targetId },
-          create: { phone: p.phone, agentId: targetId },
-        });
-      }
-
-      // Move listing links (was propertyAgent)
-      await tx.listingAgent.updateMany({
-        where: { agentId: sourceId },
-        data:  { agentId: targetId },
-      });
-
-      // Mark source merged
-      await tx.agent.update({
-        where: { id: sourceId },
-        data:  { isMerged: true, mergedIntoId: targetId, mergedAt: new Date() },
-      });
-
-      // Audit log
-      await tx.agentMergeLog.create({
-        data: {
-          fromAgentId: sourceId,
-          toAgentId:   targetId,
-          mergedBy:    workspaceId,          // replace with userId from JWT in controller
-          reason:      reason ?? 'Manual merge',
-        },
-      });
-    });
-
-    return { success: true };
   }
 }

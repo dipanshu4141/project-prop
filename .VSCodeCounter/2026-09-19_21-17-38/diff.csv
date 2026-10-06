@@ -1,0 +1,38 @@
+"filename", "language", "TypeScript JSX", "JSON", "TypeScript", "MS SQL", "comment", "blank", "total"
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/package.json", "JSON", 0, 1, 0, 0, 0, 0, 1
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/prisma/migrations/20260903020243_add_workspace_listing_message_index/migration.sql", "MS SQL", 0, 0, 0, 1, 1, 1, 3
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/prisma/migrations/20260918134114_add_requirements_phase1/migration.sql", "MS SQL", 0, 0, 0, 44, 13, 14, 71
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/prisma/migrations/20260918154503_add_workspace_listing_transaction_type/migration.sql", "MS SQL", 0, 0, 0, 1, 1, 1, 3
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/prisma/migrations/20260918164447_add_match_candidates/migration.sql", "MS SQL", 0, 0, 0, 37, 15, 17, 69
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/prisma/migrations/20260919154358_add_global_availability_signal/migration.sql", "MS SQL", 0, 0, 0, 2, 1, 1, 4
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/ai/property-parser/ai-parser/ai-parser.service.ts", "TypeScript", 0, 0, 80, 0, 0, 15, 95
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/ai/property-parser/ai-parser/ai-parser.types.ts", "TypeScript", 0, 0, 26, 0, 0, 8, 34
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/ai/property-parser/ai-parser/extract-property.prompt.ts", "TypeScript", 0, 0, 121, 0, 0, 0, 121
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/app.module.ts", "TypeScript", 0, 0, 4, 0, 0, 0, 4
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/ingestion/ingestion.module.ts", "TypeScript", 0, 0, 1, 0, 0, 0, 1
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/ingestion/ingestion.service.ts", "TypeScript", 0, 0, -14, 0, -5, -2, -21
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/messages/pre-classifier.service.ts", "TypeScript", 0, 0, 13, 0, 0, 3, 16
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/private-groups/private-groups.service.ts", "TypeScript", 0, 0, 4, 0, 0, 0, 4
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/properties/properties.module.ts", "TypeScript", 0, 0, 1, 0, 0, 0, 1
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/properties/properties.service.ts", "TypeScript", 0, 0, 27, 0, 9, 5, 41
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/requirements/match-scorer.service.ts", "TypeScript", 0, 0, 174, 0, 25, 35, 234
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/requirements/requirement-lifecycle.service.ts", "TypeScript", 0, 0, 29, 0, 0, 8, 37
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/requirements/requirements.controller.ts", "TypeScript", 0, 0, 56, 0, 0, 7, 63
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/requirements/requirements.module.ts", "TypeScript", 0, 0, 13, 0, 0, 1, 14
+"/Users/zerone/Documents/Coding/projectProp/apps/backend/src/modules/requirements/requirements.service.ts", "TypeScript", 0, 0, 310, 0, 56, 59, 425
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/api/requirements/[id]/candidates/[candidateId]/attempt/route.ts", "TypeScript", 0, 0, 8, 0, 0, 1, 9
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/api/requirements/[id]/candidates/[candidateId]/status/route.ts", "TypeScript", 0, 0, 8, 0, 0, 1, 9
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/api/requirements/[id]/route.ts", "TypeScript", 0, 0, 6, 0, 0, 1, 7
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/api/requirements/for-listing/[listingId]/route.ts", "TypeScript", 0, 0, 6, 0, 0, 1, 7
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/api/requirements/route.ts", "TypeScript", 0, 0, 4, 0, 0, 1, 5
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/v2/groups/page.tsx", "TypeScript JSX", 1, 0, 0, 0, 0, 0, 1
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/v2/properties/[id]/page.tsx", "TypeScript JSX", 2, 0, 0, 0, 0, 1, 3
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/v2/requirements/RequirementFilters.tsx", "TypeScript JSX", 245, 0, 0, 0, 0, 35, 280
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/v2/requirements/RequirementsClient.tsx", "TypeScript JSX", 184, 0, 0, 0, 4, 21, 209
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/v2/requirements/RequirementsPageClient.tsx", "TypeScript JSX", 12, 0, 0, 0, 0, 2, 14
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/v2/requirements/[id]/RequirementDetailClient.tsx", "TypeScript JSX", 362, 0, 0, 0, 14, 43, 419
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/v2/requirements/[id]/page.tsx", "TypeScript JSX", 69, 0, 0, 0, 0, 7, 76
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/app/v2/requirements/page.tsx", "TypeScript JSX", 9, 0, 0, 0, 0, 1, 10
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/components/v2/cards/RequirementCard.tsx", "TypeScript JSX", 159, 0, 0, 0, 0, 20, 179
+"/Users/zerone/Documents/Coding/projectProp/apps/dashboard/src/components/v2/property/MatchingRequirements.tsx", "TypeScript JSX", 137, 0, 0, 0, 0, 18, 155
+"Total", "-", 1180, 1, 877, 85, 134, 326, 2603

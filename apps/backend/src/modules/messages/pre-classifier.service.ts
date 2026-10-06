@@ -13,6 +13,7 @@ export interface PreClassifiedResult {
     furnishing: 'FURNISHED' | 'SEMI_FURNISHED' | 'UNFURNISHED' | null;
     tenantTypes: string[];
     isUrgent: boolean;
+    requirementSignal: boolean;
     signalCount: number;
   };
   confidence: 'HIGH' | 'MEDIUM' | 'LOW';
@@ -33,6 +34,20 @@ const NOISE_KEYWORDS = [
   'good morning', 'gm ', 'congratulations', 'congrats', 'happy birthday',
   'noted', 'please share', 'kindly share', 'send details', 'any update',
 ];
+
+const REQUIREMENT_KEYWORDS = [
+  'requirement', 'required', 'looking for', 'need', 'budget', 'client',
+];
+
+const LISTING_OVERRIDE_PHRASES = [
+  'profile required', 'documents required', 'direct client call me',
+  'if you have any client contact me', 'genuine client plz',
+];
+
+function detectRequirementSignal(lower: string): boolean {
+  if (LISTING_OVERRIDE_PHRASES.some((p) => lower.includes(p))) return false;
+  return REQUIREMENT_KEYWORDS.some((kw) => lower.includes(kw));
+}
 
 function levenshtein(a: string, b: string): number {
   const dp: number[][] = Array.from({ length: a.length + 1 }, (_, i) =>
@@ -114,6 +129,7 @@ export class PreClassifierService {
     if (/\bworking (woman|lady|ladies|women)\b/.test(lower)) tenantTypes.push('GIRLS');
 
     const isUrgent = /\b(urgent|immediate|asap|immediately)\b/.test(lower);
+    const requirementSignal = detectRequirementSignal(lower);
 
     const signalCount = [phones.length > 0, price !== null, bhk !== null, location !== null].filter(Boolean).length;
     const confidence: 'HIGH' | 'MEDIUM' | 'LOW' =
@@ -121,7 +137,7 @@ export class PreClassifierService {
 
     return {
       skip: false,
-      extracted: { phones, price, priceRaw, bhk, listingType, location, furnishing, tenantTypes, isUrgent, signalCount },
+      extracted: { phones, price, priceRaw, bhk, listingType, location, furnishing, tenantTypes, isUrgent, requirementSignal, signalCount },
       confidence,
     };
   }
@@ -129,7 +145,7 @@ export class PreClassifierService {
   private skip(reason: string): PreClassifiedResult {
     return {
       skip: true, skipReason: reason,
-      extracted: { phones: [], price: null, priceRaw: null, bhk: null, listingType: null, location: null, furnishing: null, tenantTypes: [], isUrgent: false, signalCount: 0 },
+      extracted: { phones: [], price: null, priceRaw: null, bhk: null, listingType: null, location: null, furnishing: null, tenantTypes: [], isUrgent: false, requirementSignal: false, signalCount: 0 },
       confidence: 'LOW',
     };
   }

@@ -2,120 +2,116 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Pencil, X, Check, Loader2, ChevronDown, Phone, MessageCircle } from "lucide-react";
+import { Pencil, X, Check, Loader2, ChevronDown, Phone, MessageCircle, UserPlus } from "lucide-react";
 import { PropertyAgentsTable } from "@/components/v2/property/PropertyAgentsTable";
 import { apiPatch, apiPost } from "@/lib/api";
 
+const LISTING_TYPE_OPTIONS       = ["RENT", "SALE"];
 const PROPERTY_CATEGORY_OPTIONS  = ["RESIDENTIAL", "COMMERCIAL"];
-const PROPERTY_TYPE_OPTIONS      = ["APARTMENT","VILLA","OFFICE","SHOP","WAREHOUSE","SHOWROOM","PLOT","OTHER"];
-const PROPERTY_STATUS_OPTIONS    = ["NEW","REVIEW","APPROVED","REJECTED"];
-const FURNISHING_OPTIONS         = ["FULLY_FURNISHED","SEMI_FURNISHED","UNFURNISHED"];
-const URGENCY_OPTIONS            = ["NORMAL","URGENT","VERY_URGENT"];
-const TENANT_TYPE_OPTIONS        = ["BACHELORS","FAMILY","GIRLS","BOYS","ANY"];
-const TENANT_RESTRICTION_OPTIONS = ["HINDU_ONLY","MUSLIM_ONLY","VEG_ONLY","NO_SMOKING","FAMILY_ONLY","BACHELORS_ALLOWED","COMPANY_LEASE_ONLY"];
+const PROPERTY_TYPE_OPTIONS      = ["APARTMENT", "VILLA", "OFFICE", "SHOP", "WAREHOUSE", "SHOWROOM", "PLOT", "OTHER"];
+const PROPERTY_STATUS_OPTIONS    = ["NEW", "REVIEW", "APPROVED", "REJECTED"];
+const FURNISHING_OPTIONS         = ["FULLY_FURNISHED", "SEMI_FURNISHED", "UNFURNISHED"];
+const URGENCY_OPTIONS            = ["NORMAL", "URGENT", "VERY_URGENT"];
+const TENANT_TYPE_OPTIONS        = ["FAMILY", "BACHELORS", "GIRLS", "BOYS", "ANY"];
+// No religion/caste/community codes — product rule. Must match backend ALLOWED_RESTRICTION_CODES.
+const TENANT_RESTRICTION_OPTIONS = ["ONLY_VEGETARIAN", "NO_PETS", "WORKING_PROFESSIONALS", "ONLY_MARRIED"];
+const ALLOWED_RESTRICTIONS = new Set(TENANT_RESTRICTION_OPTIONS);
+
+const INPUT =
+  "h-10 w-full rounded-xl bg-slate-50 px-3 text-[14px] text-slate-800 ring-1 ring-inset ring-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-400";
+
+function pretty(v: string): string {
+  const s = v.replace(/_/g, " ").toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
 
 function formatPrice(v: any) {
   const n = Number(v);
-  if (!v || isNaN(n)) return "—";
-  if (n >= 10_000_000) return `₹${(n / 10_000_000).toFixed(2)} Cr`;
-  if (n >= 100_000)    return `₹${(n / 100_000).toFixed(2)} L`;
+  if (!v || isNaN(n)) return null;
+  if (n >= 10_000_000) return `₹${(n / 10_000_000).toFixed(2).replace(/\.?0+$/, "")} Cr`;
+  if (n >= 100_000)    return `₹${(n / 100_000).toFixed(2).replace(/\.?0+$/, "")} L`;
   return `₹${n.toLocaleString("en-IN")}`;
 }
 
-function normalizePhoneForLink(phone: string): string {
+function toDialable(phone: string): string {
   const digits = phone.replace(/\D/g, "");
-  if (digits.length === 10) return `91${digits}`;
-  return digits;
+  return digits.length === 10 ? `91${digits}` : digits;
 }
 
 function buildWhatsAppPrefill(property: any): string {
   const title = [property.bhk, property.propertySubType].filter(Boolean).join(" ") || "your property";
   const location = property.area || property.city || property.location || "";
-  return `Hi, I'm interested in the ${title}${location ? ` in ${location}` : ""} (${property.refCode ?? ""}). Is it still available?`;
+  return `Hi, I'm interested in the ${title}${location ? ` in ${location}` : ""}${property.refCode ? ` (${property.refCode})` : ""}. Is it still available?`;
 }
 
-function Section({ title, children, defaultOpen = true }: { title: string; children: React.ReactNode; defaultOpen?: boolean }) {
+/* ------------------------------------------------------------------ */
+/* PRIMITIVES                                                          */
+/* ------------------------------------------------------------------ */
+
+function Section({ title, children, defaultOpen = false }: { title: string; children: React.ReactNode; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="border-b border-slate-100 last:border-0">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between py-3 text-left"
-      >
-        <p className="text-[11.5px] font-semibold uppercase tracking-wider text-slate-400">{title}</p>
-        <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex h-12 w-full items-center justify-between text-left">
+        <span className="text-[14px] font-semibold text-[#0B1F14]">{title}</span>
+        <ChevronDown className={`h-4 w-4 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
-      {open && <div className="pb-4 space-y-3">{children}</div>}
+      {open && <div className="space-y-3 pb-4">{children}</div>}
     </div>
   );
 }
 
-function Row({ label, value, editMode, children }: {
-  label:    string;
-  value:    any;
+function Row({ label, display, editMode, children }: {
+  label: string;
+  display: string | null | undefined;
   editMode: boolean;
   children?: React.ReactNode;
 }) {
-  const display = Array.isArray(value)
-    ? value.join(", ")
-    : value !== null && value !== undefined && value !== "" ? String(value) : null;
-
   if (!editMode) {
     if (!display) return null;
     return (
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-[12px] text-slate-400 flex-shrink-0 w-28">{label}</span>
-        <span className="text-[12.5px] font-medium text-slate-800 text-right">{display}</span>
+      <div className="flex items-start justify-between gap-4">
+        <span className="flex-shrink-0 text-[13px] text-slate-500">{label}</span>
+        <span className="text-right text-[13px] font-medium text-[#0B1F14]">{display}</span>
       </div>
     );
   }
-
   return (
     <div>
-      <label className="block text-[11px] font-semibold text-slate-400 mb-1">{label}</label>
+      <label className="mb-1 block text-[12px] font-medium text-slate-500">{label}</label>
       {children}
     </div>
   );
 }
 
 function TextInput({ value, onChange }: { value: any; onChange: (v: string) => void }) {
-  return (
-    <input
-      type="text"
-      value={value ?? ""}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-full h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[12.5px] text-slate-800 focus:outline-none focus:border-slate-400"
-    />
-  );
+  return <input type="text" value={value ?? ""} onChange={(e) => onChange(e.target.value)} className={INPUT} />;
 }
 
-function NumberInput({ value, onChange }: { value: any; onChange: (v: number) => void }) {
+function NumberInput({ value, onChange }: { value: any; onChange: (v: number | null) => void }) {
   return (
     <input
       type="number"
+      inputMode="numeric"
       value={value ?? ""}
-      onChange={(e) => onChange(Number(e.target.value))}
-      className="w-full h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[12.5px] text-slate-800 focus:outline-none focus:border-slate-400"
+      onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
+      className={INPUT}
     />
   );
 }
 
 function SelectInput({ value, options, onChange }: { value: any; options: string[]; onChange: (v: string) => void }) {
   return (
-    <select
-      value={value ?? ""}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-full h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[12.5px] text-slate-700 focus:outline-none focus:border-slate-400"
-    >
-      <option value="">— select —</option>
-      {options.map((o) => <option key={o} value={o}>{o.replace(/_/g, " ")}</option>)}
+    <select value={value ?? ""} onChange={(e) => onChange(e.target.value)} className={INPUT}>
+      <option value="">Select…</option>
+      {options.map((o) => <option key={o} value={o}>{pretty(o)}</option>)}
     </select>
   );
 }
 
 function MultiToggle({ value = [], options, onChange }: { value: string[]; options: string[]; onChange: (v: string[]) => void }) {
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-wrap gap-2">
       {options.map((opt) => {
         const active = value.includes(opt);
         return (
@@ -123,11 +119,12 @@ function MultiToggle({ value = [], options, onChange }: { value: string[]; optio
             key={opt}
             type="button"
             onClick={() => onChange(active ? value.filter((v) => v !== opt) : [...value, opt])}
-            className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-              active ? "border-[#1C1917] bg-[#1C1917] text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-400"
-            }`}
+            className={[
+              "h-9 rounded-full px-3.5 text-[13px] font-medium transition-all",
+              active ? "bg-[#0B1F14] text-white" : "bg-white text-slate-600 ring-1 ring-inset ring-slate-200",
+            ].join(" ")}
           >
-            {opt.replace(/_/g, " ")}
+            {pretty(opt)}
           </button>
         );
       })}
@@ -135,52 +132,103 @@ function MultiToggle({ value = [], options, onChange }: { value: string[]; optio
   );
 }
 
-/* ── Quick contact bar — Call + WhatsApp for primary agent ── */
-function QuickContactBar({ property }: { property: any }) {
-  const primaryAgent = property.agents?.[0];
-  const phone = primaryAgent?.phones?.[0]?.phone;
+/* ── My notes — private to this workspace, works on any listing ── */
+function NotesEditor({ listingId, initial }: { listingId: string; initial: string }) {
+  const router = useRouter();
+  const [value, setValue] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const dirty = value !== initial;
 
-  if (!phone) return null;
-
-  const waLink = `https://api.whatsapp.com/send/?phone=${normalizePhoneForLink(phone)}&text=${encodeURIComponent(buildWhatsAppPrefill(property))}`;
-  const callLink = `tel:${phone}`;
+  async function save() {
+    setSaving(true);
+    try {
+      await apiPatch(`/catalog/listings/${listingId}/state`, { notes: value.trim() || null });
+      router.refresh();
+    } catch {
+      alert("Failed to save notes.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
-    <div className="flex items-center justify-between gap-3 mb-4 rounded-xl border border-slate-100 bg-slate-50 px-4 py-3">
-      <div className="min-w-0">
-        <p className="text-[12.5px] font-semibold text-slate-800 truncate">{primaryAgent?.name || "Realtor"}</p>
-        <p className="text-[11px] text-slate-400">{phone}</p>
-      </div>
-      <div className="flex items-center gap-2 flex-shrink-0">
-        <a href={callLink}
-          className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-slate-400 transition-colors">
-          <Phone className="h-3.5 w-3.5" />
-        </a>
-        <a href={waLink} target="_blank" rel="noopener noreferrer"
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#25D366] text-white hover:bg-[#1fb855] transition-colors">
-          <MessageCircle className="h-3.5 w-3.5" />
-        </a>
-      </div>
+    <div className="space-y-2">
+      <textarea
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        rows={3}
+        placeholder="Only you and your team see these notes"
+        className="w-full resize-none rounded-xl bg-slate-50 px-3 py-2.5 text-[14px] text-slate-800 ring-1 ring-inset ring-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+      />
+      {dirty && (
+        <button onClick={save} disabled={saving} className="h-9 rounded-xl bg-[#0B1F14] px-4 text-[13px] font-semibold text-white disabled:opacity-60">
+          {saving ? "Saving…" : "Save notes"}
+        </button>
+      )}
     </div>
   );
 }
+
+/* ── Quick contact — primary realtor ── */
+function QuickContactBar({ property }: { property: any }) {
+  const primaryAgent = property.agents?.[0];
+  const phone: string | undefined = primaryAgent?.phones?.[0]?.phone;
+  if (!phone) return null;
+
+  const initials = (primaryAgent?.name ?? "?").split(" ").map((w: string) => w[0]).slice(0, 2).join("").toUpperCase();
+
+  return (
+    <div className="mb-2 flex items-center gap-3 rounded-2xl bg-slate-50 p-3">
+      <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-sky-100 text-[12px] font-bold text-sky-700">
+        {initials}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[14px] font-semibold text-[#0B1F14]">{primaryAgent?.name || "Realtor"}</p>
+        <p className="text-[12px] text-slate-500">{phone}</p>
+      </div>
+      <a
+        href={`tel:+${toDialable(phone)}`}
+        aria-label="Call realtor"
+        className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0B1F14] ring-1 ring-inset ring-slate-200"
+      >
+        <Phone className="h-4 w-4" />
+      </a>
+      <a
+        href={`https://wa.me/${toDialable(phone)}?text=${encodeURIComponent(buildWhatsAppPrefill(property))}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="WhatsApp realtor"
+        className="flex h-10 w-10 items-center justify-center rounded-full bg-[#25D366] text-white"
+      >
+        <MessageCircle className="h-4 w-4" />
+      </a>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* MAIN                                                                */
+/* ------------------------------------------------------------------ */
 
 export function PropertyDetails({ property }: { property: any }) {
   const router = useRouter();
 
   const [editMode, setEditMode] = useState(false);
-  const [draft,    setDraft]    = useState<Record<string, any>>({ ...property });
-  const [saving,   setSaving]   = useState(false);
+  const [draft, setDraft] = useState<Record<string, any>>({ ...property });
+  const [saving, setSaving] = useState(false);
 
-  function update(field: string, value: any) {
-    setDraft((prev) => ({ ...prev, [field]: value }));
-  }
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [attachPhone, setAttachPhone] = useState("");
+  const [attaching, setAttaching] = useState(false);
+  const [attachError, setAttachError] = useState("");
+
+  const update = (field: string, value: any) => setDraft((prev) => ({ ...prev, [field]: value }));
 
   async function save() {
     if (saving) return;
     setSaving(true);
     try {
-      await apiPatch(`/properties/${property.id}`, {
+      await apiPatch(`/catalog/listings/${property.id}`, {
         listingType: draft.listingType,
         propertyCategory: draft.propertyCategory,
         propertySubType: draft.propertySubType,
@@ -189,7 +237,6 @@ export function PropertyDetails({ property }: { property: any }) {
         furnishing: draft.furnishing,
         floor: draft.floor,
         totalFloors: draft.totalFloors,
-        status: draft.status,
         price: draft.price,
         deposit: draft.deposit,
         negotiable: draft.negotiable,
@@ -201,8 +248,7 @@ export function PropertyDetails({ property }: { property: any }) {
         location: draft.location,
         building: draft.building,
         tenantTypes: draft.tenantTypes,
-        tenantRestrictions: draft.tenantRestrictions,
-        notes: draft.notes,
+        tenantRestrictions: (draft.tenantRestrictions ?? []).filter((r: string) => ALLOWED_RESTRICTIONS.has(r)),
       });
       setEditMode(false);
       router.refresh();
@@ -219,134 +265,178 @@ export function PropertyDetails({ property }: { property: any }) {
   }
 
   async function attachAgentByPhone() {
-    const phone = prompt("Enter realtor phone number");
-    if (!phone) return;
+    setAttachError("");
+    if (attachPhone.replace(/\D/g, "").length < 10) {
+      setAttachError("Enter a valid 10-digit number");
+      return;
+    }
+    setAttaching(true);
     try {
-      await apiPost(`/properties/${property.id}/attach-agent`, { phone });
+      await apiPost(`/catalog/listings/${property.id}/contacts`, { phone: attachPhone });
+      setAttachOpen(false);
+      setAttachPhone("");
       router.refresh();
     } catch (e: any) {
-      alert(e.message ?? "Failed to attach realtor");
+      setAttachError(e?.message ?? "Failed to attach realtor");
+    } finally {
+      setAttaching(false);
     }
   }
 
-  return (
-    <div className="space-y-0">
+  const visibleRestrictions = (property.tenantRestrictions ?? []).filter((r: string) => ALLOWED_RESTRICTIONS.has(r));
 
-      {/* ── ACTION BAR ── */}
-      <div className="flex justify-end gap-2 mb-4">
-        {!editMode ? (
+  return (
+    <div>
+      {/* ── Action bar ── */}
+      <div className="mb-3 flex items-center justify-between">
+        <p className="text-[15px] font-semibold text-[#0B1F14]">{editMode ? "Editing listing" : "Details"}</p>
+        {!property.isPrivate ? (
+          <span className="text-[12px] text-slate-400">From the original post</span>
+        ) : !editMode ? (
           <button
             onClick={() => setEditMode(true)}
-            className="flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 text-[12.5px] font-medium text-slate-600 hover:border-slate-400 hover:text-slate-800 transition-all"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold text-emerald-700 hover:bg-emerald-50"
           >
-            <Pencil className="h-3.5 w-3.5" />
-            Edit
+            <Pencil className="h-3.5 w-3.5" /> Edit
           </button>
         ) : (
-          <>
-            <button
-              onClick={cancel}
-              className="flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 text-[12.5px] text-slate-600 hover:bg-slate-50 transition-colors"
-            >
-              <X className="h-3.5 w-3.5" />
-              Cancel
+          <div className="flex gap-2">
+            <button onClick={cancel} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
+              <X className="h-3.5 w-3.5" /> Cancel
             </button>
-            <button
-              onClick={save}
-              disabled={saving}
-              className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1C1917] text-[12.5px] font-semibold text-white hover:bg-[#2A2522] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-            >
-              {saving
-                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                : <Check   className="h-3.5 w-3.5" />}
+            <button onClick={save} disabled={saving} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#0B1F14] px-4 text-[13px] font-semibold text-white disabled:opacity-60">
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
               {saving ? "Saving…" : "Save"}
             </button>
-          </>
+          </div>
         )}
       </div>
 
-      {/* ── QUICK CONTACT ── */}
       {!editMode && <QuickContactBar property={property} />}
 
-      {/* ── OVERVIEW ── */}
-      <Section title="Overview" defaultOpen={false}>
-        <Row label="Listing type"    value={property.listingType}      editMode={editMode}><SelectInput value={draft.listingType}      options={["RENT","SALE"]}        onChange={(v) => update("listingType", v)} /></Row>
-        <Row label="Category"        value={property.propertyCategory} editMode={editMode}><SelectInput value={draft.propertyCategory} options={PROPERTY_CATEGORY_OPTIONS} onChange={(v) => update("propertyCategory", v)} /></Row>
-        <Row label="Type"            value={property.propertySubType}  editMode={editMode}><SelectInput value={draft.propertySubType}  options={PROPERTY_TYPE_OPTIONS}  onChange={(v) => update("propertySubType", v)} /></Row>
-        <Row label="BHK"             value={property.bhk}              editMode={editMode}><TextInput   value={draft.bhk}                                               onChange={(v) => update("bhk", v)} /></Row>
-        <Row label="Area (sqft)"     value={property.areaSqft}         editMode={editMode}><NumberInput value={draft.areaSqft}                                          onChange={(v) => update("areaSqft", v)} /></Row>
-        <Row label="Furnishing"      value={property.furnishing}       editMode={editMode}><SelectInput value={draft.furnishing}       options={FURNISHING_OPTIONS}     onChange={(v) => update("furnishing", v)} /></Row>
-        <Row label="Floor"           value={property.floor}            editMode={editMode}><NumberInput value={draft.floor}                                             onChange={(v) => update("floor", v)} /></Row>
-        <Row label="Total floors"    value={property.totalFloors}      editMode={editMode}><NumberInput value={draft.totalFloors}                                       onChange={(v) => update("totalFloors", v)} /></Row>
-        <Row label="Status"          value={property.status}           editMode={editMode}><SelectInput value={draft.status}           options={PROPERTY_STATUS_OPTIONS} onChange={(v) => update("status", v)} /></Row>
+      <Section title="Overview" defaultOpen>
+        <Row label="Listing type" display={property.listingType && pretty(property.listingType)} editMode={editMode}>
+          <SelectInput value={draft.listingType} options={LISTING_TYPE_OPTIONS} onChange={(v) => update("listingType", v)} />
+        </Row>
+        <Row label="Category" display={property.propertyCategory && pretty(property.propertyCategory)} editMode={editMode}>
+          <SelectInput value={draft.propertyCategory} options={PROPERTY_CATEGORY_OPTIONS} onChange={(v) => update("propertyCategory", v)} />
+        </Row>
+        <Row label="Type" display={property.propertySubType && pretty(property.propertySubType)} editMode={editMode}>
+          <SelectInput value={draft.propertySubType} options={PROPERTY_TYPE_OPTIONS} onChange={(v) => update("propertySubType", v)} />
+        </Row>
+        <Row label="BHK" display={property.bhk} editMode={editMode}>
+          <TextInput value={draft.bhk} onChange={(v) => update("bhk", v)} />
+        </Row>
+        <Row label="Carpet area" display={property.areaSqft ? `${Number(property.areaSqft).toLocaleString("en-IN")} sqft` : null} editMode={editMode}>
+          <NumberInput value={draft.areaSqft} onChange={(v) => update("areaSqft", v)} />
+        </Row>
+        <Row label="Furnishing" display={property.furnishing && pretty(property.furnishing)} editMode={editMode}>
+          <SelectInput value={draft.furnishing} options={FURNISHING_OPTIONS} onChange={(v) => update("furnishing", v)} />
+        </Row>
+        {editMode ? (
+          <div className="grid grid-cols-2 gap-3">
+            <Row label="Floor" display={null} editMode><NumberInput value={draft.floor} onChange={(v) => update("floor", v)} /></Row>
+            <Row label="Total floors" display={null} editMode><NumberInput value={draft.totalFloors} onChange={(v) => update("totalFloors", v)} /></Row>
+          </div>
+        ) : (
+          <Row
+            label="Floor"
+            display={property.floor != null ? `${property.floor}${property.totalFloors ? ` of ${property.totalFloors}` : ""}` : null}
+            editMode={false}
+          />
+        )}
+
       </Section>
 
-      {/* ── PRICING ── */}
-      <Section title="Pricing" defaultOpen={false}>
-        <Row label="Price"    value={editMode ? property.price    : formatPrice(property.price)}   editMode={editMode}><NumberInput value={draft.price}    onChange={(v) => update("price", v)} /></Row>
-        <Row label="Deposit"  value={editMode ? property.deposit  : formatPrice(property.deposit)} editMode={editMode}><NumberInput value={draft.deposit}  onChange={(v) => update("deposit", v)} /></Row>
-        <Row label="Urgency"  value={property.urgencyLevel}  editMode={editMode}><SelectInput value={draft.urgencyLevel}  options={URGENCY_OPTIONS}  onChange={(v) => update("urgencyLevel", v)} /></Row>
-        <Row label="Negotiable" value={property.negotiable !== null ? (property.negotiable ? "Yes" : "No") : null} editMode={editMode}>
-          <SelectInput value={draft.negotiable === true ? "YES" : draft.negotiable === false ? "NO" : ""} options={["YES","NO"]} onChange={(v) => update("negotiable", v === "YES")} />
+      <Section title="Pricing">
+        <Row label="Price" display={formatPrice(property.price)} editMode={editMode}>
+          <NumberInput value={draft.price} onChange={(v) => update("price", v)} />
         </Row>
-        <Row label="Available from" value={property.availableFrom ? new Date(property.availableFrom).toLocaleDateString("en-IN") : null} editMode={editMode}>
-          <input type="date" value={draft.availableFrom?.slice(0,10) ?? ""} onChange={(e) => update("availableFrom", e.target.value)}
-            className="w-full h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[12.5px] focus:outline-none focus:border-slate-400" />
+        <Row label="Deposit" display={formatPrice(property.deposit)} editMode={editMode}>
+          <NumberInput value={draft.deposit} onChange={(v) => update("deposit", v)} />
+        </Row>
+        <Row label="Urgency" display={property.urgencyLevel && property.urgencyLevel !== "NORMAL" ? pretty(property.urgencyLevel) : null} editMode={editMode}>
+          <SelectInput value={draft.urgencyLevel} options={URGENCY_OPTIONS} onChange={(v) => update("urgencyLevel", v)} />
+        </Row>
+        <Row label="Negotiable" display={property.negotiable == null ? null : property.negotiable ? "Yes" : "No"} editMode={editMode}>
+          <SelectInput
+            value={draft.negotiable === true ? "YES" : draft.negotiable === false ? "NO" : ""}
+            options={["YES", "NO"]}
+            onChange={(v) => update("negotiable", v === "" ? null : v === "YES")}
+          />
+        </Row>
+        <Row
+          label="Available from"
+          display={property.availableFrom ? new Date(property.availableFrom).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : null}
+          editMode={editMode}
+        >
+          <input type="date" value={draft.availableFrom?.slice(0, 10) ?? ""} onChange={(e) => update("availableFrom", e.target.value || null)} className={INPUT} />
         </Row>
       </Section>
 
-      {/* ── LOCATION ── */}
-      <Section title="Location" defaultOpen={false}>
-        {["country","city","area","location","building"].map((f) => (
-          <Row key={f} label={f.charAt(0).toUpperCase()+f.slice(1)} value={property[f]} editMode={editMode}>
+      <Section title="Location">
+        {(["building", "area", "location", "city", "country"] as const).map((f) => (
+          <Row key={f} label={pretty(f)} display={property[f]} editMode={editMode}>
             <TextInput value={draft[f]} onChange={(v) => update(f, v)} />
           </Row>
         ))}
       </Section>
 
-      {/* ── TENANT ── */}
-      <Section title="Tenant preferences" defaultOpen={false}>
-        <Row label="Tenant types"    value={property.tenantTypes}        editMode={editMode}><MultiToggle value={draft.tenantTypes        || []} options={TENANT_TYPE_OPTIONS}        onChange={(v) => update("tenantTypes", v)} /></Row>
-        <Row label="Restrictions"    value={property.tenantRestrictions} editMode={editMode}><MultiToggle value={draft.tenantRestrictions  || []} options={TENANT_RESTRICTION_OPTIONS} onChange={(v) => update("tenantRestrictions", v)} /></Row>
+      <Section title="Tenant preferences">
+        <Row label="Tenants allowed" display={property.tenantTypes?.length ? property.tenantTypes.map(pretty).join(", ") : null} editMode={editMode}>
+          <MultiToggle value={draft.tenantTypes || []} options={TENANT_TYPE_OPTIONS} onChange={(v) => update("tenantTypes", v)} />
+        </Row>
+        <Row label="Preferences" display={visibleRestrictions.length ? visibleRestrictions.map(pretty).join(", ") : null} editMode={editMode}>
+          <MultiToggle value={draft.tenantRestrictions || []} options={TENANT_RESTRICTION_OPTIONS} onChange={(v) => update("tenantRestrictions", v)} />
+        </Row>
+        {!editMode && !property.tenantTypes?.length && !visibleRestrictions.length && (
+          <p className="text-[13px] text-slate-400">No preferences stated.</p>
+        )}
       </Section>
 
-      {/* ── REALTOR ── */}
-      <Section title="Realtor & source" defaultOpen={false}>
-        <Row label="Firm" value={property.firmName} editMode={false}>{null}</Row>
-
-        {editMode && (
-          <button
-            onClick={attachAgentByPhone}
-            className="text-[12px] text-emerald-700 font-medium hover:underline"
-          >
-            + Attach realtor by phone
-          </button>
-        )}
+      <Section title="Realtors">
+        {property.firmName && <Row label="Firm" display={property.firmName} editMode={false} />}
 
         <PropertyAgentsTable
           propertyId={property.id}
           firmName={property.firmName}
           agents={property.agents || []}
           confidence={property.confidence}
-          editable={editMode}
+          editable={false}
           property={property}
         />
+
+        {!property.isPrivate ? null : attachOpen ? (
+          <div className="space-y-2 rounded-2xl bg-slate-50 p-3">
+            <input
+              type="tel"
+              inputMode="tel"
+              autoFocus
+              placeholder="Realtor phone, e.g. 98200 00000"
+              value={attachPhone}
+              onChange={(e) => setAttachPhone(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") attachAgentByPhone(); }}
+              className={INPUT.replace("bg-slate-50", "bg-white")}
+            />
+            {attachError && <p className="text-[12px] text-red-600">{attachError}</p>}
+            <div className="flex gap-2">
+              <button onClick={attachAgentByPhone} disabled={attaching} className="h-9 flex-1 rounded-xl bg-[#0B1F14] text-[13px] font-semibold text-white disabled:opacity-60">
+                {attaching ? "Adding…" : "Add realtor"}
+              </button>
+              <button onClick={() => { setAttachOpen(false); setAttachError(""); }} className="h-9 flex-1 rounded-xl bg-white text-[13px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button onClick={() => setAttachOpen(true)} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-emerald-700">
+            <UserPlus className="h-4 w-4" /> Add realtor by phone
+          </button>
+        )}
       </Section>
 
-      {/* ── NOTES ── */}
-      <Section title="Notes" defaultOpen={false}>
-        {editMode ? (
-          <textarea
-            value={draft.notes ?? ""}
-            onChange={(e) => update("notes", e.target.value)}
-            rows={3}
-            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[12.5px] text-slate-800 focus:outline-none focus:border-slate-400 resize-none"
-          />
-        ) : (
-          <p className="text-[12.5px] text-slate-600 whitespace-pre-wrap">
-            {property.notes || <span className="text-slate-400">No notes</span>}
-          </p>
-        )}
+      <Section title="My notes" defaultOpen={Boolean(property.notes)}>
+        <NotesEditor listingId={property.id} initial={property.notes ?? ""} />
       </Section>
     </div>
   );

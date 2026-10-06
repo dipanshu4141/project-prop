@@ -1,30 +1,29 @@
 // apps/backend/src/modules/deals/deals.service.ts
 
-import {
-  Injectable,
-  NotFoundException,
-  BadRequestException,
-  ForbiddenException,
-} from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { DealStatus, AvailabilityStatus, ChainRole } from '@prisma/client';
+import { ListingRefService } from '../catalog/listing-ref.service';
 
-// ── Status transition map ────────────────────────────────────────────────────
 const VALID_TRANSITIONS: Record<DealStatus, DealStatus[]> = {
-  INITIATED:        ['NEGOTIATING', 'FALLEN_THROUGH'],
-  NEGOTIATING:      ['AGREED', 'FALLEN_THROUGH', 'DISPUTED'],
-  AGREED:           ['COMPLETED', 'FALLEN_THROUGH', 'DISPUTED'],
-  COMPLETED:        [],
-  FALLEN_THROUGH:   [],
-  DISPUTED:         ['NEGOTIATING', 'FALLEN_THROUGH'],
+  INITIATED:      ['NEGOTIATING', 'FALLEN_THROUGH'],
+  NEGOTIATING:    ['AGREED', 'FALLEN_THROUGH', 'DISPUTED'],
+  AGREED:         ['COMPLETED', 'FALLEN_THROUGH', 'DISPUTED'],
+  COMPLETED:      [],
+  FALLEN_THROUGH: [],
+  DISPUTED:       ['NEGOTIATING', 'FALLEN_THROUGH'],
 };
 
-// DealStatus → WorkspaceListing AvailabilityStatus
 const AVAILABILITY_MAP: Partial<Record<DealStatus, AvailabilityStatus>> = {
   NEGOTIATING:    'UNDER_NEGOTIATION',
   COMPLETED:      'CLOSED',
   FALLEN_THROUGH: 'AVAILABLE',
 };
+
+const LISTING_FIELDS = {
+  id: true, bhk: true, city: true, area: true, building: true,
+  listingType: true, price: true, availability: true,
+} as const;
 
 function paiseToRupees(paise: bigint | null): number | null {
   if (paise === null) return null;
@@ -33,16 +32,30 @@ function paiseToRupees(paise: bigint | null): number | null {
 
 @Injectable()
 export class DealsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly refs: ListingRefService,
+  ) {}
 
-  // ── List deals for workspace ─────────────────────────────────────────────
+  /** Legacy copy if this workspace has one, otherwise the catalog listing it can see. */
+  private canonicalInclude(workspaceId: string) {
+    return {
+      include: {
+
+        globalListings: {
+          where: { OR: [{ visibility: 'PUBLIC' as const }, { ownerWorkspaceId: workspaceId }] },
+          take: 1,
+          select: LISTING_FIELDS,
+        },
+      },
+    };
+  }
+
   async findAll(workspaceId: string, query: { status?: string; page?: number; limit?: number }) {
     const { status, page = 1, limit = 20 } = query;
     const skip = (Math.max(1, page) - 1) * limit;
 
-    const where: any = {
-      chain: { some: { workspaceId } },
-    };
+    const where: any = { chain: { some: { workspaceId } } };
     if (status) where.status = status;
 
     const [items, total] = await this.prisma.$transaction([
@@ -53,91 +66,46 @@ export class DealsService {
         take: limit,
         include: {
           client: { select: { name: true } },
-          canonicalProperty: {
-            include: {
-              listings: {
-                where: { workspaceId },
-                take: 1,
-                select: {
-                  id: true, bhk: true, city: true, area: true,
-                  listingType: true, price: true, availability: true,
-                },
-              },
-            },
-          },
-          chain: {
-            where: { workspaceId },
-            include: { commission: true },
-          },
+          canonicalProperty: this.canonicalInclude(workspaceId),
+          chain: { where: { workspaceId }, include: { commission: true } },
         },
       }),
       this.prisma.propertyDeal.count({ where }),
     ]);
 
-    return {
-      items: items.map((d) => this.formatDeal(d)),
-      total,
-      pages: Math.ceil(total / limit),
-    };
+    return { items: items.map((d) => this.formatDeal(d)), total, pages: Math.ceil(total / limit) };
   }
 
-  // ── Single deal ──────────────────────────────────────────────────────────
   async findOne(workspaceId: string, dealId: string) {
     const deal = await this.prisma.propertyDeal.findFirst({
-      where: {
-        id: dealId,
-        chain: { some: { workspaceId } },
-      },
+      where: { id: dealId, chain: { some: { workspaceId } } },
       include: {
         client: { select: { name: true } },
-        canonicalProperty: {
-          include: {
-            listings: {
-              where: { workspaceId },
-              take: 1,
-              select: {
-                id: true, bhk: true, city: true, area: true, building: true,
-                listingType: true, price: true, availability: true,
-              },
-            },
-          },
-        },
+        canonicalProperty: this.canonicalInclude(workspaceId),
         chain: {
-          include: {
-            workspace: { select: { id: true, name: true, slug: true } },
-            commission: true,
-          },
+          include: { workspace: { select: { id: true, name: true, slug: true } }, commission: true },
           orderBy: { position: 'asc' },
         },
         commissions: true,
       },
     });
-
     if (!deal) throw new NotFoundException('Deal not found');
     return this.formatDeal(deal);
   }
 
-  // ── Start a deal from a WorkspaceListing ─────────────────────────────────
   async create(workspaceId: string, userId: string, dto: {
     listingId: string;
     clientId?: string;
-    dealValue?: number;    // rupees — we convert to paise
+    dealValue?: number;
     commissionRate?: number;
     notes?: string;
+    initiatorRole?: ChainRole;
+    additionalChainLinks?: { workspaceId: string; listingId?: string; role: ChainRole }[];
   }) {
-    // Resolve listing → canonical property
-    const listing = await this.prisma.workspaceListing.findFirst({
-      where: { id: dto.listingId, workspaceId },
-      select: { id: true, canonicalPropertyId: true, availability: true },
-    });
-    if (!listing) throw new NotFoundException('Listing not found in your workspace');
-    if (!listing.canonicalPropertyId) {
-      throw new BadRequestException(
-        'This listing has not been linked to a canonical property yet. Contact support.',
-      );
-    }
+    // Accepts a catalog id or a legacy listing id.
+    const listing = await this.refs.resolve(workspaceId, dto.listingId);
+    if (!listing) throw new NotFoundException('Listing not found');
 
-    // Prevent duplicate active deals on the same canonical property from this workspace
     const existing = await this.prisma.propertyDeal.findFirst({
       where: {
         canonicalPropertyId: listing.canonicalPropertyId,
@@ -147,9 +115,7 @@ export class DealsService {
       select: { id: true },
     });
     if (existing) {
-      throw new BadRequestException(
-        'An active deal already exists for this property. Update the existing deal instead.',
-      );
+      throw new BadRequestException('An active deal already exists for this property. Update the existing deal instead.');
     }
 
     const dealValuePaise = dto.dealValue ? BigInt(Math.round(dto.dealValue * 100)) : null;
@@ -157,6 +123,10 @@ export class DealsService {
       dealValuePaise && dto.commissionRate
         ? BigInt(Math.round(Number(dealValuePaise) * (dto.commissionRate / 100)))
         : null;
+
+    // Informational display figure only — no CommissionSplit row, no money moves.
+    const extraLinks = dto.additionalChainLinks ?? [];
+    const splitPercent = Number((100 / (1 + extraLinks.length)).toFixed(2));
 
     const deal = await this.prisma.propertyDeal.create({
       data: {
@@ -169,33 +139,35 @@ export class DealsService {
         commissionRate:      dto.commissionRate ?? null,
         notes:               dto.notes ?? null,
         chain: {
-          create: {
-            workspaceId,
-            listingId: listing.id,
-            role:      ChainRole.CLOSER,
-            position:  0,
-            addedBy:   userId,
-          },
+          create: [
+            {
+              workspaceId,
+              listingId: listing.id,
+              role:      dto.initiatorRole ?? ChainRole.CLOSER,
+              position:  0,
+              addedBy:   userId,
+              splitPercent,
+            },
+            ...extraLinks.map((link, i) => ({
+              workspaceId: link.workspaceId,
+              listingId:   link.listingId ?? null,
+              role:        link.role,
+              position:    i + 1,
+              addedBy:     userId,
+              splitPercent,
+            })),
+          ],
         },
       },
       include: {
         chain: { include: { commission: true } },
-        canonicalProperty: {
-          include: {
-            listings: {
-              where: { workspaceId },
-              take: 1,
-              select: { id: true, bhk: true, city: true, area: true, listingType: true, price: true },
-            },
-          },
-        },
+        canonicalProperty: this.canonicalInclude(workspaceId),
       },
     });
 
     return this.formatDeal(deal);
   }
 
-  // ── Advance deal status ──────────────────────────────────────────────────
   async updateStatus(workspaceId: string, dealId: string, newStatus: DealStatus, notes?: string) {
     const deal = await this.prisma.propertyDeal.findFirst({
       where: { id: dealId, chain: { some: { workspaceId } } },
@@ -205,45 +177,40 @@ export class DealsService {
 
     const allowed = VALID_TRANSITIONS[deal.status];
     if (!allowed.includes(newStatus)) {
-      throw new BadRequestException(
-        `Cannot move from ${deal.status} to ${newStatus}. Allowed: ${allowed.join(', ') || 'none'}`,
-      );
+      throw new BadRequestException(`Cannot move from ${deal.status} to ${newStatus}. Allowed: ${allowed.join(', ') || 'none'}`);
     }
 
     const now = new Date();
     const timestamps: any = {};
-    if (newStatus === 'AGREED')           timestamps.agreedAt     = now;
-    if (newStatus === 'COMPLETED')        timestamps.completedAt  = now;
-    if (newStatus === 'FALLEN_THROUGH')   timestamps.fallenAt     = now;
+    if (newStatus === 'AGREED')         timestamps.agreedAt    = now;
+    if (newStatus === 'COMPLETED')      timestamps.completedAt = now;
+    if (newStatus === 'FALLEN_THROUGH') timestamps.fallenAt    = now;
 
-    // Update deal status
     const updated = await this.prisma.propertyDeal.update({
       where: { id: dealId },
-      data: {
-        status: newStatus,
-        notes:  notes ?? undefined,
-        ...timestamps,
-      },
+      data:  { status: newStatus, notes: notes ?? undefined, ...timestamps },
     });
 
-    // Sync listing availability
-    const availabilityChange = AVAILABILITY_MAP[newStatus];
-    if (availabilityChange && deal.initiatorListingId) {
-      await this.prisma.workspaceListing.update({
-        where: { id: deal.initiatorListingId },
-        data:  { availability: availabilityChange },
-      });
+    const availability = AVAILABILITY_MAP[newStatus];
+    if (availability && deal.initiatorListingId) {
+      await this.syncAvailability(workspaceId, deal.initiatorListingId, availability);
     }
 
     return { id: updated.id, status: updated.status };
   }
 
-  // ── Update financials ────────────────────────────────────────────────────
-  async updateFinancials(workspaceId: string, dealId: string, dto: {
-    dealValue?: number;
-    commissionRate?: number;
-    notes?: string;
-  }) {
+    /** Status changes update this workspace's own view of the listing. */
+  private async syncAvailability(workspaceId: string, listingId: string, availability: AvailabilityStatus) {
+    const exists = await this.prisma.listing.findUnique({ where: { id: listingId }, select: { id: true } });
+    if (!exists) return;
+    await this.prisma.listingState.upsert({
+      where:  { workspaceId_listingId: { workspaceId, listingId } },
+      create: { workspaceId, listingId, availability },
+      update: { availability },
+    });
+  }
+
+  async updateFinancials(workspaceId: string, dealId: string, dto: { dealValue?: number; commissionRate?: number; notes?: string }) {
     const deal = await this.prisma.propertyDeal.findFirst({
       where: { id: dealId, chain: { some: { workspaceId } } },
       select: { id: true, status: true },
@@ -270,54 +237,50 @@ export class DealsService {
     });
 
     return {
-      id:             updated.id,
-      dealValue:      paiseToRupees(updated.dealValue),
-      commissionRate: updated.commissionRate,
+      id:              updated.id,
+      dealValue:       paiseToRupees(updated.dealValue),
+      commissionRate:  updated.commissionRate,
       totalCommission: paiseToRupees(updated.totalCommission),
     };
   }
 
-  // ── Format helper ────────────────────────────────────────────────────────
   private formatDeal(deal: any) {
-    const listing = deal.canonicalProperty?.listings?.[0] ?? null;
+    const listing = deal.canonicalProperty?.globalListings?.[0] ?? null;
     return {
-      id:             deal.id,
-      status:         deal.status,
-      clientName:     deal.client?.name ?? null,
-      dealValue:      paiseToRupees(deal.dealValue),
-      commissionRate: deal.commissionRate,
+      id:              deal.id,
+      status:          deal.status,
+      clientName:      deal.client?.name ?? null,
+      dealValue:       paiseToRupees(deal.dealValue),
+      commissionRate:  deal.commissionRate,
       totalCommission: paiseToRupees(deal.totalCommission),
-      notes:          deal.notes,
-      initiatedAt:    deal.initiatedAt,
-      agreedAt:       deal.agreedAt,
-      completedAt:    deal.completedAt,
-      fallenAt:       deal.fallenAt,
+      notes:           deal.notes,
+      initiatedAt:     deal.initiatedAt,
+      agreedAt:        deal.agreedAt,
+      completedAt:     deal.completedAt,
+      fallenAt:        deal.fallenAt,
       canonicalPropertyId: deal.canonicalPropertyId,
       listing: listing
         ? {
-            id:          listing.id,
-            bhk:         listing.bhk,
-            city:        listing.city,
-            area:        listing.area,
-            building:    listing.building ?? null,
-            listingType: listing.listingType,
-            price:       listing.price?.toString() ?? null,
+            id:           listing.id,
+            bhk:          listing.bhk,
+            city:         listing.city,
+            area:         listing.area,
+            building:     listing.building ?? null,
+            listingType:  listing.listingType,
+            price:        listing.price?.toString() ?? null,
             availability: listing.availability ?? null,
           }
         : null,
       chain: (deal.chain ?? []).map((link: any) => ({
-        id:          link.id,
-        workspaceId: link.workspaceId,
+        id:            link.id,
+        workspaceId:   link.workspaceId,
         workspaceName: link.workspace?.name ?? null,
-        role:        link.role,
-        position:    link.position,
-        joinedAt:    link.joinedAt,
-        commission:  link.commission
-          ? {
-              percentage: link.commission.percentage,
-              amount:     paiseToRupees(link.commission.amount),
-              status:     link.commission.status,
-            }
+        role:          link.role,
+        position:      link.position,
+        splitPercent:  link.splitPercent ?? null,
+        joinedAt:      link.joinedAt,
+        commission:    link.commission
+          ? { percentage: link.commission.percentage, amount: paiseToRupees(link.commission.amount), status: link.commission.status }
           : null,
       })),
     };

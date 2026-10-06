@@ -25,9 +25,11 @@ export class AdminService {
       this.prisma.workspace.count(),
       this.prisma.workspace.count({ where: { isActive: true } }),
       this.prisma.user.count({ where: { isActive: true } }),
-      this.prisma.workspaceListing.count(),
+      this.prisma.listing.count(),
       this.prisma.client.count(),
-      this.prisma.agent.count({ where: { isMerged: false } }),
+      this.prisma.$queryRaw<{ n: number }[]>`
+        SELECT count(DISTINCT right(regexp_replace(p, '\\D', '', 'g'), 10))::int AS n
+        FROM "Listing", unnest(contacts) AS p`.then((r) => r[0]?.n ?? 0),
       this.prisma.propertyDeal.count(),
 
       // Workspaces created in last 30 days
@@ -128,10 +130,9 @@ export class AdminService {
         include: {
           _count: {
             select: {
-              members:  true,
-              listings: true,   // ← was "properties"
-              clients:  true,
-              agents:   true,
+              members:       true,
+              ownedListings: true,   // private inventory (manual + private groups)
+              clients:       true,
             },
           },
           subscription: {
@@ -153,9 +154,9 @@ export class AdminService {
       city:        w.city,
       createdAt:   w.createdAt,
       memberCount:   w._count.members,
-      listingCount:  w._count.listings,
+      listingCount:  w._count.ownedListings,
       clientCount:   w._count.clients,
-      agentCount:    w._count.agents,
+      agentCount:    null, // realtors are platform-wide now, not per workspace
       subscription:  w.subscription,
     }));
 
@@ -183,7 +184,7 @@ export class AdminService {
           take:    5,
         },
         _count: {
-          select: { listings: true, clients: true, agents: true },
+          select: { ownedListings: true, clients: true },
         },
       },
     });
@@ -191,16 +192,18 @@ export class AdminService {
     if (!workspace) throw new NotFoundException('Workspace not found');
 
     // Recent listings
-    const recentListings = await this.prisma.workspaceListing.findMany({
-      where:   { workspaceId },
-      orderBy: { createdAt: 'desc' },
-      take:    10,
-      select: {
-        id: true, bhk: true, propertySubType: true,
-        city: true, area: true, price: true,
-        status: true, createdAt: true,
-      },
-    });
+    const recentListings = (
+      await this.prisma.listing.findMany({
+        where:   { ownerWorkspaceId: workspaceId },
+        orderBy: { firstSeenAt: 'desc' },
+        take:    10,
+        select: {
+          id: true, bhk: true, propertySubType: true,
+          city: true, area: true, price: true,
+          availability: true, firstSeenAt: true,
+        },
+      })
+    ).map(({ availability, firstSeenAt, ...l }) => ({ ...l, status: availability, createdAt: firstSeenAt }));
 
     // Recent usage events
     const recentUsage = await this.prisma.usageEvent.findMany({
@@ -224,6 +227,7 @@ export class AdminService {
 
     return {
       ...workspace,
+      _count: { listings: workspace._count.ownedListings, clients: workspace._count.clients, agents: null },
       recentListings: recentListings.map((l) => ({
         ...l,
         price: l.price ? l.price.toString() : null,

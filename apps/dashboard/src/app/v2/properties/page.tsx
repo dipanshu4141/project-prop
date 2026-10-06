@@ -1,9 +1,10 @@
 import { Suspense } from "react";
 import PropertiesPageClient from "./PropertiesPageClient";
+import PropertiesLoading from "./loading";
 
 export default function PropertiesPage() {
   return (
-    <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading properties…</div>}>
+    <Suspense fallback={<PropertiesLoading />}>
       <PropertiesPageClient />
     </Suspense>
   );

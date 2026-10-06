@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import * as path from 'path';
 import { NestModule, MiddlewareConsumer } from '@nestjs/common';
+import { PushModule } from './modules/push/push.module';
 import { PrismaModule }     from './core/prisma/prisma.module';
 import { AuthModule }       from './auth/auth.module';
 import { AdminModule }      from './modules/admin/admin.module';
@@ -14,12 +15,9 @@ import { TeamModule }       from './modules/team/team.module';
 import { WhatsappModule }   from './ingestion/whatsapp/whatsapp.module';
 import { AppController }    from './app.controller';
 import { PublicModule } from './modules/public/public.module'; 
-import { ListingsModule } from './modules/listings/listings.module'; 
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { HealthService } from './modules/admin/health.service';
-import { DealsController } from './modules/deals/deals.controller';
-import { DealsService } from './modules/deals/deals.service';
-import { DedupModule } from './modules/dedup/dedup.module';
+import { DealsModule } from './modules/deals/deals.module';
 import { DashboardController } from './modules/dashboard/dashboard.controller';
 import { DashboardService }    from './modules/dashboard/dashboard.service';
 import { PreClassifierService } from './modules/messages/pre-classifier.service';
@@ -29,6 +27,8 @@ import { CollectionsModule } from './modules/collections/collections.module';
 import { ShortlistsModule }  from './modules/shortlists/shortlists.module';
 import { IngestionModule } from './modules/ingestion/ingestion.module';
 import { PrivateGroupsModule } from './modules/private-groups/private-groups.module';
+import { RequirementsModule } from './modules/requirements/requirements.module';
+import { ScheduleModule } from '@nestjs/schedule';
 import { BillingGuard } from './modules/billing/billing.guard';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
@@ -47,6 +47,7 @@ import { SettingsModule } from './modules/settings/settings.module';
     }),
 
     PrismaModule,
+    ScheduleModule.forRoot(),
     AuthModule,
     AdminModule,
     BillingModule,
@@ -59,21 +60,22 @@ import { SettingsModule } from './modules/settings/settings.module';
     SettingsModule,
     // WhatsappModule,
     PublicModule,
-    ListingsModule, 
     OnboardingModule,
-    DedupModule,
     IngestionModule,
     CollectionsModule,
     ShortlistsModule,
     PrivateGroupsModule,
+    DealsModule,
+    RequirementsModule,
+    PushModule,
     JwtModule.register({ secret: process.env.JWT_SECRET }),
   ],
-  controllers: [AppController, DealsController, DashboardController],
+  controllers: [AppController, DashboardController],
   providers:   [
-    {
-    provide:  APP_GUARD,
-    useClass: BillingGuard,
-  },DealsService, DashboardService],
+      {
+  provide:  APP_GUARD,
+  useClass: BillingGuard,
+    },DashboardService],
 
 })
 export class AppModule implements NestModule {

@@ -17,118 +17,81 @@ export interface CanonicalListQuery {
 export class AdminPropertiesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // ── Paginated list ──────────────────────────────────────────────────────────
-
   async findAll(query: CanonicalListQuery) {
-    const {
-      page  = 1,
-      limit = 20,
-      q,
-      verified,
-      duplicatesOnly,
-      sortBy,
-      sortOrder = 'desc',
-    } = query;
-
-    const skip = (Math.max(1, page) - 1) * limit;
+    const { q, verified, duplicatesOnly, sortBy } = query;
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    const dir = query.sortOrder === 'asc' ? 'asc' : 'desc';
     const where: any = {};
 
     if (q) {
       where.OR = [
         { globalRefCode: { contains: q, mode: 'insensitive' } },
         {
-          listings: {
+          globalListings: {
             some: {
               OR: [
                 { city:     { contains: q, mode: 'insensitive' } },
                 { area:     { contains: q, mode: 'insensitive' } },
                 { building: { contains: q, mode: 'insensitive' } },
-                { refCode:  { contains: q, mode: 'insensitive' } },
               ],
             },
           },
         },
       ];
     }
-
     if (verified === 'true')  where.verified = true;
     if (verified === 'false') where.verified = false;
-      if (duplicatesOnly === 'true') {
-      where.listings = { some: { id: { not: undefined } } };
-      // Prisma can't filter by _count in where directly,
-      // so post-filter after fetch or use raw:
-    }
-    const dir = sortOrder === 'asc' ? 'asc' : 'desc';
-    const allowed: Record<string, object> = {
-      listingCount:        { listingCount:        dir },
-      totalDealsCompleted: { totalDealsCompleted: dir },
-      createdAt:           { createdAt:           dir },
-      price:               { createdAt:           dir }, // price on listing — fallback to date
-    };
-    const primary = sortBy && allowed[sortBy] ? allowed[sortBy] : { listingCount: 'desc' };
-    const secondary = sortBy === 'createdAt' ? [] : [{ createdAt: 'desc' as const }];
-    const orderBy = [primary, ...secondary];
+    if (duplicatesOnly === 'true') where.duplicateLinks = { some: { confirmed: null } };
 
-    const [items, total] = await this.prisma.$transaction([
+    const orderBy: any[] =
+      sortBy === 'totalDealsCompleted' ? [{ totalDealsCompleted: dir }, { createdAt: 'desc' }]
+      : sortBy === 'createdAt'         ? [{ createdAt: dir }]
+      :                                  [{ globalListings: { _count: dir } }, { createdAt: 'desc' }];
+
+    const [items, total] = await Promise.all([
       this.prisma.canonicalProperty.findMany({
         where,
         orderBy,
-        skip,
+        skip: (page - 1) * limit,
         take: limit,
         select: {
-          id:                  true,
-          globalRefCode:       true,
-          verified:            true,
-          verifiedAt:          true,
-          totalDealsCompleted: true,
-          lastDealAt:          true,
-          createdAt:           true,
-          fingerprint:         true,
-          _count: {
-            select: { listings: true },
-          },
-          listings: {
-            take:    1,
-            orderBy: { createdAt: 'asc' },
+          id: true, globalRefCode: true, verified: true, verifiedAt: true,
+          totalDealsCompleted: true, lastDealAt: true, createdAt: true,
+          _count: { select: { globalListings: true } },
+          globalListings: {
+            take: 1,
+            orderBy: { firstSeenAt: 'asc' },
             select: {
-              bhk:             true,
-              city:            true,
-              area:            true,
-              propertySubType: true,
-              listingType:     true,
-              price:           true,
-              availability:    true,
+              bhk: true, city: true, area: true, propertySubType: true,
+              listingType: true, price: true, availability: true,
             },
           },
-          duplicateLinks: {
-            where:  { confirmed: null },
-            select: { id: true },
-          },
+          duplicateLinks: { where: { confirmed: null }, select: { id: true } },
         },
-
       }),
       this.prisma.canonicalProperty.count({ where }),
     ]);
 
     return {
       items: items.map((cp) => {
-        const listing = cp.listings[0];
+        const l = cp.globalListings[0];
         return {
-          id:                  cp.id,
-          globalRefCode:       cp.globalRefCode,
-          verified:            cp.verified,
-          verifiedAt:          cp.verifiedAt,
-          listingCount:        cp._count.listings,
+          id: cp.id,
+          globalRefCode: cp.globalRefCode,
+          verified: cp.verified,
+          verifiedAt: cp.verifiedAt,
+          listingCount: cp._count.globalListings,
           totalDealsCompleted: cp.totalDealsCompleted,
-          lastDealAt:          cp.lastDealAt,
-          createdAt:           cp.createdAt,
-          bhk:             listing?.bhk             ?? null,
-          city:            listing?.city            ?? null,
-          area:            listing?.area            ?? null,
-          propertySubType: listing?.propertySubType ?? null,
-          listingType:     listing?.listingType     ?? null,
-          price:           listing?.price?.toString() ?? null,
-          availability:    listing?.availability    ?? null,
+          lastDealAt: cp.lastDealAt,
+          createdAt: cp.createdAt,
+          bhk: l?.bhk ?? null,
+          city: l?.city ?? null,
+          area: l?.area ?? null,
+          propertySubType: l?.propertySubType ?? null,
+          listingType: l?.listingType ?? null,
+          price: l?.price?.toString() ?? null,
+          availability: l?.availability ?? null,
           pendingDuplicates: cp.duplicateLinks.length,
         };
       }),
@@ -137,118 +100,100 @@ export class AdminPropertiesService {
     };
   }
 
-  // ── Single canonical property — full detail ─────────────────────────────────
-
   async findOne(id: string) {
     const cp = await this.prisma.canonicalProperty.findUnique({
       where: { id },
       include: {
-        listings: {
+        globalListings: {
+          orderBy: { firstSeenAt: 'asc' },
           include: {
-            workspace: {
-              select: {
-                id:      true,
-                name:    true,
-                slug:    true,
-                logoUrl: true,
-                type:    true,
-                plan:    true,
-              },
+            ownerWorkspace: { select: { id: true, name: true, slug: true, logoUrl: true, type: true, plan: true } },
+            sources: {
+              orderBy: { lastSeenAt: 'desc' },
+              take: 1,
+              select: { messageId: true, group: { select: { groupName: true } } },
             },
-            // Source WhatsApp message — field names from schema:
-            // Message.rawText, Message.groupName, Message.receivedAt
-            message: {
-              select: {
-                id:         true,
-                rawText:    true,   // the actual WhatsApp text
-                groupName:  true,   // which WhatsApp group it came from
-                receivedAt: true,
-              },
-            },
-            listingAgents: {
-              include: {
-                agent: {
-                  include: { phones: true },
-                },
-              },
-            },
-            media:  { take: 3, select: { url: true, type: true } },
+            media: { take: 3, select: { url: true, type: true } },
             _count: { select: { clientProperties: true, shares: true } },
           },
-          orderBy: { createdAt: 'asc' },
         },
         duplicateLinks: {
-          include: {
-            canonicalProperty: { select: { globalRefCode: true } },
-          },
+          include: { canonicalProperty: { select: { globalRefCode: true } } },
           orderBy: { createdAt: 'desc' },
         },
         deals: {
           orderBy: { initiatedAt: 'desc' },
-          take:    10,
+          take: 10,
           include: {
             chain: {
-              include: {
-                workspace: { select: { id: true, name: true } },
-              },
+              include: { workspace: { select: { id: true, name: true } } },
               orderBy: { position: 'asc' },
             },
           },
         },
       },
     });
-
     if (!cp) throw new NotFoundException('Canonical property not found');
 
+    const messageIds = cp.globalListings.map((l) => l.sources[0]?.messageId).filter((x): x is string => Boolean(x));
+    const messages = messageIds.length
+      ? await this.prisma.message.findMany({
+          where: { id: { in: messageIds } },
+          select: { id: true, rawText: true, groupName: true, receivedAt: true },
+        })
+      : [];
+    const byId = new Map(messages.map((m) => [m.id, m]));
+
+    const { globalListings, ...rest } = cp;
     return {
-      ...cp,
-      listings: cp.listings.map((l) => ({
-        ...l,
-        price:       l.price?.toString()   ?? null,
-        deposit:     l.deposit?.toString() ?? null,
-        clientCount: l._count.clientProperties,
-        shareCount:  l._count.shares,
-        _count:      undefined,
-      })),
+      ...rest,
+      listings: globalListings.map(({ ownerWorkspace, sources, _count, contacts, senderContact, agentName, firmName, ...l }) => {
+        const phones = contacts.length ? contacts : senderContact ? [senderContact] : [];
+        return {
+          ...l,
+          contacts,
+          senderContact,
+          agentName,
+          firmName,
+          workspace: ownerWorkspace,  // null = public listing
+          message: sources[0]?.messageId ? byId.get(sources[0].messageId) ?? null : null,
+          listingAgents: phones.length
+            ? [{ agent: { name: agentName, firmName, phones: phones.map((phone) => ({ phone })) } }]
+            : [],
+          price: l.price?.toString() ?? null,
+          deposit: l.deposit?.toString() ?? null,
+          clientCount: _count.clientProperties,
+          shareCount: _count.shares,
+        };
+      }),
     };
   }
 
-  // ── Mark as verified ────────────────────────────────────────────────────────
-
   async verify(id: string, adminUserId: string) {
-    const existing = await this.prisma.canonicalProperty.findUnique({
-      where:  { id },
-      select: { id: true },
-    });
+    const existing = await this.prisma.canonicalProperty.findUnique({ where: { id }, select: { id: true } });
     if (!existing) throw new NotFoundException('Canonical property not found');
-
     return this.prisma.canonicalProperty.update({
       where: { id },
-      data: {
-        verified:     true,
-        verifiedAt:   new Date(),
-        verifiedById: adminUserId,
-      },
+      data: { verified: true, verifiedAt: new Date(), verifiedById: adminUserId },
       select: { id: true, verified: true, verifiedAt: true },
     });
   }
 
-  // ── Stats ───────────────────────────────────────────────────────────────────
-
   async getStats() {
-    const [totalCanonical, verified, multiListed, pendingDuplicates] =
-      await this.prisma.$transaction([
-        this.prisma.canonicalProperty.count(),
-        this.prisma.canonicalProperty.count({ where: { verified: true } }),
-        this.prisma.canonicalProperty.count({ where: { listingCount: { gte: 2 } } }),
-        this.prisma.duplicateLink.count({ where: { confirmed: null } }),
-      ]);
-
+    const [totalCanonical, verified, multi, pendingDuplicates] = await Promise.all([
+      this.prisma.canonicalProperty.count(),
+      this.prisma.canonicalProperty.count({ where: { verified: true } }),
+      this.prisma.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM (
+          SELECT "canonicalPropertyId" FROM "Listing" GROUP BY 1 HAVING count(*) >= 2
+        ) t`,
+      this.prisma.duplicateLink.count({ where: { confirmed: null } }),
+    ]);
     return {
       totalCanonical,
       verified,
-      unverified:       totalCanonical - verified,
-      multiListed,
+      unverified: totalCanonical - verified,
+      multiListed: multi[0]?.n ?? 0,
       pendingDuplicates,
     };
   }

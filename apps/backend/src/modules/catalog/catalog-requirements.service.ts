@@ -1,0 +1,429 @@
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ChainRole, ContactChannel, MatchCandidateStatus, Prisma } from '@prisma/client';
+import { PrismaService } from '../../core/prisma/prisma.service';
+import { LocalityService } from '../requirements/locality.service';
+import { DealsService } from '../deals/deals.service';
+import { ListingRefService, refCodeFor } from './listing-ref.service';
+import { CatalogMatchService } from './catalog-match.service';
+
+const MMR_CITIES = ['Mumbai', 'Thane', 'Navi Mumbai'];
+const WAITING: MatchCandidateStatus[] = ['CALL_NO_ANSWER', 'AWAITING_AVAILABILITY', 'AWAITING_MEDIA'];
+const HOUR = 60 * 60 * 1000;
+
+function parseCsv(v: any): string[] {
+  if (!v || typeof v !== 'string') return [];
+  return v.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+function flatten(raw: any): Record<string, any> {
+  return Object.fromEntries(Object.entries(raw ?? {}).map(([k, v]) => [k, Array.isArray(v) ? v[v.length - 1] : v]));
+}
+
+const MATCH_LISTING_SELECT = {
+  id: true, visibility: true, ownerWorkspaceId: true, canonicalPropertyId: true,
+  bhk: true, propertySubType: true, area: true, location: true, price: true, listingType: true,
+  areaSqft: true, furnishing: true, contacts: true, senderContact: true, agentName: true, chainPolicy: true,
+  sources: { orderBy: { lastSeenAt: 'desc' as const }, take: 1, select: { group: { select: { groupName: true } } } },
+} as const;
+
+@Injectable()
+export class CatalogRequirementsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly locality: LocalityService,
+    private readonly deals: DealsService,
+    private readonly refs: ListingRefService,
+    private readonly matcher: CatalogMatchService,
+  ) {}
+
+  private visReq(ws: string): Prisma.RequirementWhereInput {
+    return { OR: [{ visibility: 'PUBLIC' }, { visibility: 'PRIVATE', ownerWorkspaceId: ws }] };
+  }
+
+  private visListing(ws: string): Prisma.ListingWhereInput {
+    return { OR: [{ visibility: 'PUBLIC' }, { visibility: 'PRIVATE', ownerWorkspaceId: ws }] };
+  }
+
+  /** Catalog id, or a legacy per-workspace requirement id (old links keep working). */
+  private async resolveId(ws: string, id: string): Promise<string> {
+    const direct = await this.prisma.requirement.findFirst({ where: { id, ...this.visReq(ws) }, select: { id: true } });
+    if (direct) return direct.id;
+
+    throw new NotFoundException('Requirement not found');
+  }
+
+  /** "Your inventory": your private listings + ones you've saved, shared, or given notes/status (not hidden). */
+  async myListingIds(ws: string, ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const [owned, states, saved, clients, shares] = await Promise.all([
+      this.prisma.listing.findMany({ where: { id: { in: ids }, visibility: 'PRIVATE', ownerWorkspaceId: ws }, select: { id: true } }),
+      this.prisma.listingState.findMany({ where: { workspaceId: ws, listingId: { in: ids }, hidden: false }, select: { listingId: true } }),
+      this.prisma.savedCollectionItem.findMany({ where: { catalogListingId: { in: ids }, collection: { workspaceId: ws } }, select: { catalogListingId: true } }),
+      this.prisma.clientProperty.findMany({ where: { catalogListingId: { in: ids }, client: { workspaceId: ws } }, select: { catalogListingId: true } }),
+      this.prisma.propertyShare.findMany({ where: { catalogListingId: { in: ids }, workspaceId: ws }, select: { catalogListingId: true } }),
+    ]);
+    const out = new Set<string>();
+    owned.forEach((o) => out.add(o.id));
+    states.forEach((s) => out.add(s.listingId));
+    [...saved, ...clients, ...shares].forEach((x) => x.catalogListingId && out.add(x.catalogListingId));
+    return out;
+  }
+
+  /* ── feed ─────────────────────────────────────────────────── */
+
+  async list(ws: string, rawQuery: any) {
+    const q = flatten(rawQuery);
+    const and: Prisma.RequirementWhereInput[] = [this.visReq(ws)];
+
+    const freshness = q.freshness || q.status;
+    if (freshness && freshness !== 'ALL') and.push({ status: freshness });
+    else if (!freshness) and.push({ status: 'ACTIVE' });
+
+    const region = String(q.region ?? 'MUMBAI').toUpperCase();
+    if (region === 'MUMBAI') {
+      and.push({ OR: [{ city: null }, ...MMR_CITIES.map((c) => ({ city: { equals: c, mode: 'insensitive' as const } }))] });
+    } else if (region !== 'ALL') {
+      and.push({ OR: [{ city: null }, { city: { equals: q.region, mode: 'insensitive' } }] });
+    }
+
+    const txn = parseCsv(q.transactionType);
+    if (txn.length) and.push({ transactionType: { in: txn as any } });
+    if (q.propertyType) and.push({ propertyType: q.propertyType });
+    const chain = parseCsv(q.chainPolicy);
+    if (chain.length) and.push({ chainPolicy: { in: chain as any } });
+
+    const bhk = parseCsv(q.bhk).map(Number).filter((n) => !isNaN(n));
+    if (bhk.length) {
+      and.push({
+        OR: [
+          { bhkMin: null, bhkMax: null },
+          ...bhk.map((n) => ({
+            AND: [
+              { OR: [{ bhkMin: null }, { bhkMin: { lte: n } }] },
+              { OR: [{ bhkMax: null }, { bhkMax: { gte: n } }] },
+            ],
+          })),
+        ],
+      });
+    }
+
+    const rawLocs = parseCsv(q.locality);
+    if (rawLocs.length) {
+      const canon = await this.locality.normalizeList(rawLocs);
+      and.push({ localities: { hasSome: [...new Set([...canon, ...rawLocs])] } });
+    }
+
+    const minB = Number(q.minBudget);
+    const maxB = Number(q.maxBudget);
+    if (!isNaN(maxB) && q.maxBudget) and.push({ budgetMin: { lte: BigInt(Math.round(maxB * 100)) } });
+    if (!isNaN(minB) && q.minBudget) and.push({ budgetMax: { gte: BigInt(Math.round(minB * 100)) } });
+
+    const page = Math.max(1, Number(q.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(q.limit) || 20));
+    const where: Prisma.RequirementWhereInput = { AND: and };
+
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.requirement.findMany({ where, orderBy: [{ lastSeenAt: 'desc' }, { id: 'asc' }], skip: (page - 1) * limit, take: limit }),
+      this.prisma.requirement.count({ where }),
+    ]);
+
+    // Best visible match per requirement, and best match that's "yours".
+    const ids = items.map((r) => r.id);
+    const matches = ids.length
+      ? await this.prisma.match.findMany({
+          where: { requirementId: { in: ids }, listing: this.visListing(ws) },
+          select: { requirementId: true, listingId: true, score: true },
+          orderBy: { score: 'desc' },
+        })
+      : [];
+    const mine = await this.myListingIds(ws, [...new Set(matches.map((m) => m.listingId))]);
+
+    const bestAny = new Map<string, number>();
+    const bestMine = new Map<string, number>();
+    for (const m of matches) {
+      if (!bestAny.has(m.requirementId)) bestAny.set(m.requirementId, m.score);
+      if (mine.has(m.listingId) && m.score >= 60 && !bestMine.has(m.requirementId)) bestMine.set(m.requirementId, m.score);
+    }
+
+    return {
+      items: items.map((r) => ({
+        ...r,
+        isPrivate: r.visibility === 'PRIVATE',
+        matchesMyInventory: bestMine.has(r.id),
+        matchedScore: bestMine.get(r.id) ?? bestAny.get(r.id) ?? null,
+        matchedLocked: false,
+      })),
+      total,
+      page,
+      pages: Math.ceil(total / limit),
+    };
+  }
+
+  /* ── detail ───────────────────────────────────────────────── */
+
+  async detail(ws: string, rawId: string) {
+    const id = await this.resolveId(ws, rawId);
+
+    const hasAny = await this.prisma.match.count({ where: { requirementId: id } });
+    if (hasAny === 0) await this.matcher.scoreRequirement(id).catch(() => {}); // self-heal
+
+    const requirement = await this.prisma.requirement.findUnique({
+      where: { id },
+      include: { sources: { orderBy: { lastSeenAt: 'desc' }, take: 1, select: { messageId: true } } },
+    });
+    if (!requirement) throw new NotFoundException('Requirement not found');
+
+    const msgId = requirement.sources[0]?.messageId;
+    const message = msgId
+      ? await this.prisma.message.findUnique({ where: { id: msgId }, select: { rawText: true, groupName: true } })
+      : null;
+
+    const matches = await this.prisma.match.findMany({
+      where: { requirementId: id, listing: this.visListing(ws) },
+      orderBy: { score: 'desc' },
+      include: {
+        listing: { select: MATCH_LISTING_SELECT },
+        followUps: { where: { workspaceId: ws }, take: 1 },
+      },
+    });
+    const mine = await this.myListingIds(ws, matches.map((m) => m.listingId));
+    const candidates = matches.map((m) => this.toCandidate(m, mine));
+
+    const fresh = candidates.filter((c) => c.status === 'NEW');
+    const recommended = fresh.slice(0, 4);
+    const weaker = fresh.slice(4);
+    const followUps: Record<string, typeof candidates> = {};
+    for (const c of candidates.filter((c) => c.status !== 'NEW')) {
+      (followUps[c.status] ??= []).push(c);
+    }
+    for (const k of Object.keys(followUps)) {
+      followUps[k].sort((a, b) => (a.nextActionAt?.getTime() ?? Infinity) - (b.nextActionAt?.getTime() ?? Infinity));
+    }
+
+    const { sources, ...req } = requirement;
+    return {
+      requirement: { ...req, isPrivate: req.visibility === 'PRIVATE', message },
+      recommended,
+      weaker,
+      followUps,
+    };
+  }
+
+  private toCandidate(m: any, mine: Set<string>) {
+    const f = m.followUps?.[0];
+    const l = m.listing;
+    const isMine = mine.has(l.id);
+    const phones: string[] = l.contacts?.length ? l.contacts : l.senderContact ? [l.senderContact] : [];
+    return {
+      id: m.id,
+      score: m.score,
+      explain: m.explain,
+      status: (f?.status ?? 'NEW') as string,
+      attemptCount: f?.attemptCount ?? 0,
+      lastContactedAt: f?.lastContactedAt ?? null,
+      nextActionAt: (f?.nextActionAt ?? null) as Date | null,
+      notes: f?.notes ?? null,
+      locked: false,
+      expectedChain: isMine ? ('TWO_WAY' as const) : ('THREE_WAY' as const),
+      chainWarning: !isMine && l.chainPolicy === 'NO_PLUS_ONE',
+      listing: {
+        id: l.id,
+        refCode: refCodeFor(l.id),
+        isMine,
+        bhk: l.bhk,
+        propertySubType: l.propertySubType,
+        area: l.area,
+        location: l.location,
+        price: l.price != null ? l.price.toString() : null,
+        listingType: l.listingType,
+        areaSqft: l.areaSqft,
+        furnishing: l.furnishing,
+        contacts: l.contacts,
+        senderContact: l.senderContact,
+        message: { groupName: l.sources?.[0]?.group?.groupName ?? null },
+        listingAgents: phones.length ? [{ agent: { name: l.agentName ?? null, phones: phones.map((p) => ({ phone: p })) } }] : [],
+      },
+    };
+  }
+
+  /* ── fix-parse (private requirements only) ─────────────────── */
+
+  async updateFields(ws: string, rawId: string, dto: { budgetMin?: number | null; budgetMax?: number | null; localities?: string[] }) {
+    const id = await this.resolveId(ws, rawId);
+    const r = await this.prisma.requirement.findUnique({ where: { id }, select: { visibility: true, ownerWorkspaceId: true } });
+    if (r?.visibility !== 'PRIVATE' || r.ownerWorkspaceId !== ws) {
+      throw new ForbiddenException('Public requirements belong to the poster — only your private ones can be edited.');
+    }
+
+    const data: Prisma.RequirementUpdateInput = {};
+    if (dto.budgetMin !== undefined) data.budgetMin = dto.budgetMin != null ? BigInt(Math.round(dto.budgetMin * 100)) : null;
+    if (dto.budgetMax !== undefined) data.budgetMax = dto.budgetMax != null ? BigInt(Math.round(dto.budgetMax * 100)) : null;
+    if (dto.localities !== undefined) {
+      const locs = await this.locality.normalizeList(dto.localities);
+      data.localities = locs;
+      data.city = this.locality.cityFor(locs, await this.locality.index());
+    }
+    await this.prisma.requirement.update({ where: { id }, data });
+    await this.matcher.scoreRequirement(id).catch(() => {});
+    return this.detail(ws, id);
+  }
+
+  /* ── follow-ups (per workspace) ───────────────────────────── */
+
+  private async loadMatch(ws: string, requirementId: string, matchId: string) {
+    const m = await this.prisma.match.findFirst({
+      where: { id: matchId, requirementId, requirement: this.visReq(ws), listing: this.visListing(ws) },
+      include: { listing: { select: { id: true, canonicalPropertyId: true } } },
+    });
+    if (!m) throw new NotFoundException('Match not found');
+    return m;
+  }
+
+  private ensureFollowUp(ws: string, matchId: string) {
+    return this.prisma.matchFollowUp.upsert({
+      where: { matchId_workspaceId: { matchId, workspaceId: ws } },
+      create: { matchId, workspaceId: ws },
+      update: {},
+    });
+  }
+
+  async recordAttempt(ws: string, rawId: string, matchId: string, channel: ContactChannel) {
+    const id = await this.resolveId(ws, rawId);
+    await this.loadMatch(ws, id, matchId);
+    const f = await this.ensureFollowUp(ws, matchId);
+    await this.prisma.followUpAttempt.create({ data: { followUpId: f.id, channel } });
+    return this.prisma.matchFollowUp.update({ where: { id: f.id }, data: { lastContactedAt: new Date() } });
+  }
+
+  async updateNotes(ws: string, rawId: string, matchId: string, notes: string) {
+    const id = await this.resolveId(ws, rawId);
+    await this.loadMatch(ws, id, matchId);
+    const f = await this.ensureFollowUp(ws, matchId);
+    const clean = String(notes ?? '').trim().slice(0, 1000);
+    return this.prisma.matchFollowUp.update({ where: { id: f.id }, data: { notes: clean || null } });
+  }
+
+  async updateStatus(
+    ws: string, userId: string, rawId: string, matchId: string,
+    status: MatchCandidateStatus, attemptOutcome?: string, notes?: string,
+  ) {
+    const id = await this.resolveId(ws, rawId);
+    const m = await this.loadMatch(ws, id, matchId);
+    const f = await this.ensureFollowUp(ws, matchId);
+
+    if (attemptOutcome) {
+      const last = await this.prisma.followUpAttempt.findFirst({ where: { followUpId: f.id }, orderBy: { at: 'desc' } });
+      if (last) await this.prisma.followUpAttempt.update({ where: { id: last.id }, data: { outcome: attemptOutcome } });
+    }
+
+    const data: Prisma.MatchFollowUpUpdateInput = { status, notes: notes ?? f.notes };
+
+    if (status === 'CALL_NO_ANSWER') {
+      const attempts = f.attemptCount + 1;
+      data.attemptCount = attempts;
+      data.nextActionAt = new Date(Date.now() + 2 * HOUR);
+      if (attempts >= 3) {
+        data.status = 'REJECTED_FOR_THIS_CLIENT';
+        data.notes = [f.notes, 'cold'].filter(Boolean).join(' | ');
+      }
+    } else if (status === 'AWAITING_AVAILABILITY' || status === 'AWAITING_MEDIA') {
+      data.nextActionAt = new Date(Date.now() + 24 * HOUR);
+    } else if (status === 'NOT_AVAILABLE') {
+      data.nextActionAt = null;
+      // Closed for me; counts toward the network-wide "gone" signal.
+      await this.prisma.listingState.upsert({
+        where: { workspaceId_listingId: { workspaceId: ws, listingId: m.listing.id } },
+        create: { workspaceId: ws, listingId: m.listing.id, availability: 'CLOSED' },
+        update: { availability: 'CLOSED' },
+      });
+      await this.prisma.canonicalProperty.update({
+        where: { id: m.listing.canonicalPropertyId },
+        data: { unavailableReportedAt: new Date(), unavailableReportCount: { increment: 1 } },
+      });
+
+    } else if (status === 'DEAL') {
+      data.nextActionAt = null;
+      const isMine = (await this.myListingIds(ws, [m.listing.id])).has(m.listing.id);
+      await this.deals.create(ws, userId, {
+        listingId: m.listing.id,
+        notes: `Started from +1 Deal matching (requirement ${id})`,
+        // Not your listing → you're connecting an outside requirement to an outside listing.
+        initiatorRole: isMine ? undefined : ChainRole.CONNECTOR,
+      });
+    } else {
+      data.nextActionAt = null;
+    }
+
+    return this.prisma.matchFollowUp.update({ where: { id: f.id }, data });
+  }
+
+  async due(ws: string) {
+    const where: Prisma.MatchFollowUpWhereInput = {
+      workspaceId: ws,
+      status: { in: WAITING },
+      nextActionAt: { lte: new Date() },
+      match: { requirement: { status: 'ACTIVE' } },
+    };
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.matchFollowUp.findMany({
+        where,
+        orderBy: { nextActionAt: 'asc' },
+        take: 20,
+        select: {
+          id: true, status: true, nextActionAt: true,
+          match: {
+            select: {
+              requirementId: true,
+              requirement: { select: { transactionType: true, propertySubType: true, bhkMin: true, bhkMax: true, localities: true } },
+              listing: { select: { bhk: true, propertySubType: true, area: true } },
+            },
+          },
+        },
+      }),
+      this.prisma.matchFollowUp.count({ where }),
+    ]);
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        status: r.status,
+        nextActionAt: r.nextActionAt,
+        requirementId: r.match.requirementId,
+        requirement: r.match.requirement,
+        listing: r.match.listing,
+      })),
+      total,
+    };
+  }
+
+  /* ── property page Matches tab ────────────────────────────── */
+
+  async forListing(ws: string, rawListingId: string) {
+    const ref = await this.refs.resolveOrThrow(ws, rawListingId);
+    const isMine = (await this.myListingIds(ws, [ref.id])).has(ref.id);
+    const listing = await this.prisma.listing.findUnique({ where: { id: ref.id }, select: { chainPolicy: true } });
+
+    const matches = await this.prisma.match.findMany({
+      where: { listingId: ref.id, requirement: this.visReq(ws) },
+      orderBy: { score: 'desc' },
+      include: { requirement: true, followUps: { where: { workspaceId: ws }, take: 1 } },
+    });
+
+    const rows = matches.map((m) => ({
+      id: m.id,
+      requirementId: m.requirementId,
+      score: m.score,
+      status: m.followUps[0]?.status ?? 'NEW',
+      sameWorkspace: true, // every visible requirement opens for you now
+      expectedChain: isMine ? ('TWO_WAY' as const) : ('THREE_WAY' as const),
+      chainWarning: !isMine && listing?.chainPolicy === 'NO_PLUS_ONE',
+      requirement: m.requirement,
+    }));
+
+    return {
+      recommended: rows.filter((r) => r.status === 'NEW' && r.score >= 60),
+      weaker:      rows.filter((r) => r.status === 'NEW' && r.score < 60),
+      inProgress:  rows.filter((r) => r.status !== 'NEW' && r.status !== 'REJECTED_FOR_THIS_CLIENT'),
+      viewerTier:  'PLUS',
+    };
+  }
+}

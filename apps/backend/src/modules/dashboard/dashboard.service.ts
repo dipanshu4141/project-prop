@@ -9,14 +9,7 @@ export class DashboardService {
 
   async getStats(workspaceId: string) {
     const now = new Date();
-
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-
-    const startOfToday = new Date(now);
-    startOfToday.setHours(0, 0, 0, 0);
-
-    const endOfToday = new Date(now);
-    endOfToday.setHours(23, 59, 59, 999);
 
     const [
       totalClients,
@@ -24,49 +17,52 @@ export class DashboardService {
       listingsThisMonth,
       dealsInProgress,
       completedDealsThisMonth,
+      requirementsThisMonth,
+      matchesContactedThisMonth,
+      dealsStartedThisMonth,
     ] = await this.prisma.$transaction([
-
-      // Total clients in workspace
-      this.prisma.client.count({
-        where: { workspaceId },
-      }),
+      this.prisma.client.count({ where: { workspaceId } }),
 
       // Active clients = have at least one ClientProperty not CLOSED/LOST
       this.prisma.client.count({
+        where: { workspaceId, properties: { some: { status: { notIn: ['CLOSED', 'LOST'] } } } },
+      }),
+
+      this.prisma.listing.count({
         where: {
-          workspaceId,
-          properties: {
-            some: {
-              status: { notIn: ['CLOSED', 'LOST'] },
-            },
-          },
+          firstSeenAt: { gte: startOfMonth },
+          OR: [
+            { ownerWorkspaceId: workspaceId },
+            { visibility: 'PUBLIC', sources: { some: { group: { subscriptions: { some: { workspaceId, active: true } } } } } },
+          ],
         },
       }),
 
-      // Listings added this month
-      this.prisma.workspaceListing.count({
-        where: {
-          workspaceId,
-          createdAt: { gte: startOfMonth },
-        },
-      }),
-
-      // Deals in progress (not closed)
       this.prisma.propertyDeal.count({
+        where: { chain: { some: { workspaceId } }, status: { in: ['INITIATED', 'NEGOTIATING', 'AGREED'] } },
+      }),
+
+      this.prisma.propertyDeal.findMany({
+        where: { chain: { some: { workspaceId } }, status: 'COMPLETED', completedAt: { gte: startOfMonth } },
+        select: { totalCommission: true },
+      }),
+
+      // ── Proof-of-value numbers ──
+      this.prisma.requirement.count({
         where: {
-          chain: { some: { workspaceId } },
-          status: { in: ['INITIATED', 'NEGOTIATING', 'AGREED'] },
+          firstSeenAt: { gte: startOfMonth },
+          OR: [
+            { ownerWorkspaceId: workspaceId },
+            { visibility: 'PUBLIC', sources: { some: { group: { subscriptions: { some: { workspaceId, active: true } } } } } },
+          ],
         },
       }),
 
-      // Deals completed this month — for commission sum
-      this.prisma.propertyDeal.findMany({
-        where: {
-          chain: { some: { workspaceId } },
-          status: 'COMPLETED',
-          completedAt: { gte: startOfMonth },
-        },
-        select: { totalCommission: true },
+      // Distinct matches contacted (not raw taps — call + WhatsApp on one listing counts once)
+      this.prisma.matchFollowUp.count({ where: { workspaceId, lastContactedAt: { gte: startOfMonth } } }),
+
+      this.prisma.propertyDeal.count({
+        where: { chain: { some: { workspaceId } }, initiatedAt: { gte: startOfMonth } },
       }),
     ]);
 
@@ -75,14 +71,16 @@ export class DashboardService {
       (sum, d) => sum + (d.totalCommission ? Number(d.totalCommission) : 0),
       0,
     );
-    const commissionRupees = Math.round(commissionPaise / 100);
 
     return {
       totalClients,
       activeClients,
       listingsThisMonth,
       dealsInProgress,
-      commissionThisMonth: commissionRupees,
+      commissionThisMonth: Math.round(commissionPaise / 100),
+      requirementsThisMonth,
+      matchesContactedThisMonth,
+      dealsStartedThisMonth,
     };
   }
 }

@@ -122,10 +122,11 @@ export function AgentPropertiesSection({ agentId, initialProperties }: Props) {
         else if (typeof value === "string" && value !== "") params.set(key, value);
       });
       try {
-        const data = await apiGet<AgentProperty[]>(
-          `/agents/${agentId}/properties?${params.toString()}`
-        );
-        if (!controller.signal.aborted) setProperties(data);
+        params.set("contact", agentId);
+        params.set("region", "ALL");
+        params.set("limit", "50");
+        const data = await apiGet<{ items: AgentProperty[] }>(`/catalog/listings?${params.toString()}`);
+        if (!controller.signal.aborted) setProperties(data.items);
       } catch (err) {
         if ((err as any).name !== "AbortError") console.error("Agent property filter failed", err);
       } finally {

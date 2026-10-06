@@ -247,58 +247,110 @@
 
 
 
+// "use client";
+
+// import { useState } from "react";
+// import { MessageSquare, ChevronDown, ChevronUp } from "lucide-react";
+
+// export function WhatsAppMessageCard({ message }: { message: string }) {
+//   const [open, setOpen] = useState(false);
+
+//   return (
+//     <div className="rounded-2xl overflow-hidden border border-slate-700 bg-[#0b141a]">
+
+//       {/* Header */}
+//       <button
+//         type="button"
+//         onClick={() => setOpen((v) => !v)}
+//         className="flex w-full items-center justify-between bg-[#202c33] px-4 py-3 hover:bg-[#2a3942] transition-colors"
+//       >
+//         <div className="flex items-center gap-2.5">
+//           <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#25D366]/20">
+//             <MessageSquare className="h-3.5 w-3.5 text-[#25D366]" />
+//           </div>
+//           <span className="text-[13.5px] font-semibold text-white">
+//             WhatsApp message
+//           </span>
+//           <span className="rounded-full bg-[#25D366]/20 px-2 py-0.5 text-[10.5px] font-semibold text-[#25D366]">
+//             source
+//           </span>
+//         </div>
+//         <div className="flex items-center gap-1.5 text-[12px] text-slate-400">
+//           {open ? "Hide" : "View"}
+//           {open
+//             ? <ChevronUp   className="h-3.5 w-3.5" />
+//             : <ChevronDown className="h-3.5 w-3.5" />}
+//         </div>
+//       </button>
+
+//       {/* Body */}
+//       {open && (
+//         <div
+//           className="overflow-y-auto border-t border-slate-700 p-4"
+//           style={{
+//             maxHeight: "360px",
+//             backgroundColor: "#0b141a",
+//           }}
+//         >
+//           {/* Message bubble */}
+//           <div className="relative max-w-[90%] rounded-lg rounded-tl-none bg-[#202c33] px-4 py-3 shadow">
+//             {/* Tail */}
+//             <div className="absolute -left-2 top-0 h-0 w-0 border-r-[8px] border-t-[8px] border-r-[#202c33] border-t-transparent" />
+//             <pre className="whitespace-pre-wrap font-sans text-[13.5px] leading-relaxed text-slate-100">
+//               {message}
+//             </pre>
+//           </div>
+//         </div>
+//       )}
+//     </div>
+//   );
+// }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 "use client";
 
 import { useState } from "react";
-import { MessageSquare, ChevronDown, ChevronUp } from "lucide-react";
+import { MessageCircle, ChevronDown } from "lucide-react";
 
 export function WhatsAppMessageCard({ message }: { message: string }) {
   const [open, setOpen] = useState(false);
 
   return (
-    <div className="rounded-2xl overflow-hidden border border-slate-700 bg-[#0b141a]">
-
-      {/* Header */}
+    <div className="overflow-hidden rounded-2xl bg-white ring-1 ring-inset ring-slate-100">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between bg-[#202c33] px-4 py-3 hover:bg-[#2a3942] transition-colors"
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 px-3.5 py-3 text-left hover:bg-slate-50"
       >
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#25D366]/20">
-            <MessageSquare className="h-3.5 w-3.5 text-[#25D366]" />
-          </div>
-          <span className="text-[13.5px] font-semibold text-white">
-            WhatsApp message
+        <span className="flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#25D366]/15">
+            <MessageCircle className="h-4 w-4 text-[#1DA851]" />
           </span>
-          <span className="rounded-full bg-[#25D366]/20 px-2 py-0.5 text-[10.5px] font-semibold text-[#25D366]">
-            source
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5 text-[12px] text-slate-400">
+          <span className="text-[13px] font-semibold text-[#0B1F14]">Source message</span>
+        </span>
+        <span className="flex items-center gap-1 text-[12px] font-medium text-slate-500">
           {open ? "Hide" : "View"}
-          {open
-            ? <ChevronUp   className="h-3.5 w-3.5" />
-            : <ChevronDown className="h-3.5 w-3.5" />}
-        </div>
+          <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
+        </span>
       </button>
 
-      {/* Body */}
       {open && (
-        <div
-          className="overflow-y-auto border-t border-slate-700 p-4"
-          style={{
-            maxHeight: "360px",
-            backgroundColor: "#0b141a",
-          }}
-        >
-          {/* Message bubble */}
-          <div className="relative max-w-[90%] rounded-lg rounded-tl-none bg-[#202c33] px-4 py-3 shadow">
-            {/* Tail */}
-            <div className="absolute -left-2 top-0 h-0 w-0 border-r-[8px] border-t-[8px] border-r-[#202c33] border-t-transparent" />
-            <pre className="whitespace-pre-wrap font-sans text-[13.5px] leading-relaxed text-slate-100">
-              {message}
-            </pre>
+        <div className="max-h-[360px] overflow-y-auto border-t border-slate-100 bg-[#F5F9F6] p-3.5">
+          <div className="max-w-[92%] rounded-2xl rounded-tl-md bg-[#E7F8EE] px-3.5 py-2.5">
+            <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-slate-700">{message}</p>
           </div>
         </div>
       )}

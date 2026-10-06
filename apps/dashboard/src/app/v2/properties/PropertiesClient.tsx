@@ -7,16 +7,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { PropertyCard, type Property } from '@/components/v2/cards/PropertyCard';
 import { ShareMultiplePropertiesModal } from '@/components/v2/property/ShareMultiplePropertiesModal';
-import { LayoutGrid, List, X, ChevronLeft, ChevronRight, Share2 } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight, Share2, ArrowUpDown, CheckSquare } from 'lucide-react';
 import PropertyFilters, { type PropertyFiltersValue, type DatePreset } from './PropertyFilters';
-
-
 
 /* ------------------------------------------------------------------ */
 /* CONSTANTS                                                           */
 /* ------------------------------------------------------------------ */
 
-const LIMIT         = 8;
+const LIMIT         = 12;
 const SCROLL_KEY    = 'properties-scroll-y';
 const SELECTION_KEY = 'property-selection';
 
@@ -24,14 +22,10 @@ const FURNISHING_VALUES = ['UNFURNISHED', 'SEMI_FURNISHED', 'FULLY_FURNISHED'] a
 const DATE_PRESETS: DatePreset[] = ['TODAY', 'LAST_7_DAYS', 'LAST_14_DAYS', 'LAST_30_DAYS'];
 
 const SORT_OPTIONS = [
-  { label: 'Last seen',          value: 'last_seen'      },
-  { label: 'Last activity',      value: 'last_activity'  },
-  { label: 'Newest first',       value: 'createdAt_desc' },
-  { label: 'Oldest first',       value: 'createdAt_asc'  },
-  { label: 'Urgent',             value: 'urgent'         },
-  { label: 'Most shared',        value: 'most_shared'    },
-  { label: 'Price: Low to High', value: 'price_asc'      },
-  { label: 'Price: High to Low', value: 'price_desc'     },
+  { label: 'Last seen',          value: 'last_seen'  },
+  { label: 'Urgent first',       value: 'urgent'     },
+  { label: 'Price: low to high', value: 'price_asc'  },
+  { label: 'Price: high to low', value: 'price_desc' },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -78,16 +72,13 @@ function buildPageRange(current: number, total: number): (number | 'e')[] {
 
 function SkeletonCard() {
   return (
-    <div className="flex flex-col rounded-2xl bg-white border border-slate-100 overflow-hidden">
-      <div className="h-[3px] w-full bg-slate-100 animate-pulse" />
-      <div className="px-2.5 pt-2 pb-3 space-y-2">
-        <div className="h-2 w-16 rounded bg-slate-100 animate-pulse" />
-        <div className="h-4 w-24 rounded bg-slate-100 animate-pulse" />
-        <div className="h-2.5 w-20 rounded bg-slate-100 animate-pulse" />
-        <div className="h-2 w-16 rounded bg-slate-100 animate-pulse" />
-        <div className="h-2 w-12 rounded bg-slate-100 animate-pulse" />
-        <div className="mt-3 h-7 w-full rounded-lg bg-slate-100 animate-pulse" />
-      </div>
+    <div className="rounded-2xl bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+      <div className="h-3 w-24 rounded-full bg-slate-100 animate-pulse" />
+      <div className="mt-3 h-4 w-36 rounded-full bg-slate-100 animate-pulse" />
+      <div className="mt-2 h-6 w-28 rounded-full bg-slate-100 animate-pulse" />
+      <div className="mt-4 h-3 w-40 rounded-full bg-slate-100 animate-pulse" />
+      <div className="mt-4 h-px bg-slate-100" />
+      <div className="mt-3 h-6 w-24 rounded-full bg-slate-100 animate-pulse" />
     </div>
   );
 }
@@ -95,10 +86,10 @@ function SkeletonCard() {
 function PageBtn({
   children, active, disabled, onClick, 'aria-label': ariaLabel,
 }: {
-  children:     React.ReactNode;
-  active?:      boolean;
-  disabled?:    boolean;
-  onClick?:     () => void;
+  children: React.ReactNode;
+  active?: boolean;
+  disabled?: boolean;
+  onClick?: () => void;
   'aria-label'?: string;
 }) {
   return (
@@ -107,8 +98,8 @@ function PageBtn({
       disabled={disabled}
       aria-label={ariaLabel}
       className={[
-        'flex h-8 w-8 items-center justify-center rounded-lg border text-xs font-semibold transition-all duration-150',
-        active   ? 'border-[#0B1F14] bg-[#0B1F14] text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400 hover:text-slate-900',
+        'flex h-9 min-w-9 items-center justify-center rounded-full px-2 text-[13px] font-semibold transition-all',
+        active ? 'bg-[#0B1F14] text-white' : 'bg-white text-slate-600 hover:bg-slate-100',
         disabled ? 'opacity-40 cursor-not-allowed' : '',
       ].join(' ')}
     >
@@ -130,33 +121,17 @@ export default function PropertiesClient() {
 
   const [shareOpen, setShareOpen] = useState(false);
 
-  // ── SWR API URL ──────────────────────────────────────────────────────
   const apiUrl = useMemo(() => {
     const params = new URLSearchParams(searchParams.toString());
     params.set('limit', LIMIT.toString());
-    if (['urgent', 'most_shared', 'last_activity', 'last_seen'].includes(sort)) {
-      params.set('sort', sort);
-      params.delete('sortBy');
-      params.delete('sortOrder');
-    } else {
-      const [sortBy, sortOrder] = sort.split('_');
-      params.delete('sort');
-      params.set('sortBy', sortBy);
-      params.set('sortOrder', sortOrder);
-    }
-    return `/api/properties?${params.toString()}`;
+    params.set('sort', sort);
+    return `/api/catalog/listings?${params.toString()}`;
   }, [searchParams, sort]);
 
-  // ── SWR fetch ────────────────────────────────────────────────────────
   const { data, isLoading } = useSWR<{ items: Property[]; total: number; pages: number }>(
     apiUrl,
     fetcher,
-    {
-      revalidateOnFocus:     false,
-      revalidateOnReconnect: true,
-      dedupingInterval:      30000,
-      keepPreviousData:      true,
-    },
+    { revalidateOnFocus: false, revalidateOnReconnect: true, dedupingInterval: 30000, keepPreviousData: true },
   );
 
   const loading = isLoading && !data;
@@ -164,7 +139,6 @@ export default function PropertiesClient() {
   const total   = data?.total ?? 0;
   const pages   = data?.pages ?? 1;
 
-  // ── State ────────────────────────────────────────────────────────────
   const [savedMap,      setSavedMap]      = useState<Record<string, boolean>>({});
   const [navigatingId,  setNavigatingId]  = useState<string | null>(null);
   const [selectedMap,   setSelectedMap]   = useState<Record<string, Property | null>>({});
@@ -172,7 +146,6 @@ export default function PropertiesClient() {
 
   const selectedCount = Object.keys(selectedMap).length;
 
-  // ── Restore selection from sessionStorage on mount ───────────────────
   useEffect(() => {
     try {
       const saved = sessionStorage.getItem(SELECTION_KEY);
@@ -186,23 +159,17 @@ export default function PropertiesClient() {
     } catch {}
   }, []);
 
-  // ── Persist selection to sessionStorage ──────────────────────────────
   useEffect(() => {
     try {
-      if (Object.keys(selectedMap).length > 0) {
-        sessionStorage.setItem(SELECTION_KEY, JSON.stringify(selectedMap));
-      } else {
-        sessionStorage.removeItem(SELECTION_KEY);
-      }
+      if (Object.keys(selectedMap).length > 0) sessionStorage.setItem(SELECTION_KEY, JSON.stringify(selectedMap));
+      else sessionStorage.removeItem(SELECTION_KEY);
     } catch {}
   }, [selectedMap]);
 
-  // ── Auto-enable selection mode ────────────────────────────────────────
   useEffect(() => {
     if (selectedCount > 0) setSelectionMode(true);
   }, [selectedCount]);
 
-  // ── Hydrate selectedMap with loaded property data ─────────────────────
   useEffect(() => {
     if (items.length === 0) return;
     setSelectedMap((prev) => {
@@ -215,25 +182,21 @@ export default function PropertiesClient() {
     });
   }, [items]);
 
-  // ── Fetch saved status when items change ──────────────────────────────
   useEffect(() => {
     if (items.length === 0) return;
-    apiPost<Record<string, boolean>>(
-      '/collections/saved-status/batch',
-      { listingIds: items.map((p) => p.id) },
-    ).then(setSavedMap).catch(() => {});
+    apiPost<Record<string, boolean>>('/collections/saved-status/batch', { listingIds: items.map((p) => p.id) })
+      .then(setSavedMap)
+      .catch(() => {});
   }, [items]);
 
-  // ── Prefetch next page ────────────────────────────────────────────────
   useEffect(() => {
     if (!data || page >= pages) return;
     const params = new URLSearchParams(searchParams.toString());
     params.set('page', String(page + 1));
     params.set('limit', LIMIT.toString());
-    fetcher(`/api/properties?${params.toString()}`).catch(() => {});
+    fetcher(`/api/catalog/listings?${params.toString()}`).catch(() => {});
   }, [data, page, pages, searchParams]);
 
-  // ── Selection helpers ─────────────────────────────────────────────────
   function toggleSelect(property: Property) {
     setSelectedMap((prev) => {
       const copy = { ...prev };
@@ -249,7 +212,12 @@ export default function PropertiesClient() {
     sessionStorage.removeItem(SELECTION_KEY);
   }
 
-  // ── Filters ───────────────────────────────────────────────────────────
+  function openProperty(id: string) {
+    sessionStorage.setItem(SCROLL_KEY, String(window.scrollY));
+    setNavigatingId(id);
+    router.push(`/v2/properties/${id}`);
+  }
+
   const filters: PropertyFiltersValue = useMemo(() => {
     const rawPreset = searchParams.get('datePreset');
     return {
@@ -269,7 +237,10 @@ export default function PropertiesClient() {
       datePreset: DATE_PRESETS.includes(rawPreset as DatePreset) ? (rawPreset as DatePreset) : undefined,
       fromDate:   searchParams.get('fromDate') || undefined,
       toDate:     searchParams.get('toDate')   || undefined,
-      source: (searchParams.get('source') as 'all' | 'network' | 'private') || 'all',
+      source: (['private', 'groups'].includes(searchParams.get('source') ?? '')
+        ? searchParams.get('source')
+        : 'all') as 'all' | 'private' | 'groups',
+      region: searchParams.get('region') === 'ALL' ? 'ALL' : 'MUMBAI',
     };
   }, [searchParams]);
 
@@ -297,39 +268,29 @@ export default function PropertiesClient() {
       if (next.toDate)   params.set('toDate',   next.toDate);
     }
     if (next.source && next.source !== 'all') params.set('source', next.source);
+    if (next.region === 'ALL') params.set('region', 'ALL');
     router.push(`?${params.toString()}`);
   }
 
-  // ── Render ────────────────────────────────────────────────────────────
   return (
     <>
-      {/* ── FILTER + TOOLBAR ── */}
-      <div className="-mx-6">
-        <div className="relative z-20">
-          <PropertyFilters value={filters} onChange={applyFilters} isOpen={true} onToggle={() => {}} />
-        </div>
+      {/* ── FILTERS — desktop: sticky at top; mobile: fixed glass dock above the bottom nav ── */}
+      <div className="hidden lg:sticky lg:top-0 lg:z-20 lg:-mx-[var(--gutter)] lg:block">
+        <PropertyFilters value={filters} onChange={applyFilters} />
+      </div>
+      <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 lg:hidden">
+        <PropertyFilters value={filters} onChange={applyFilters} />
+      </div>
 
-        <div className="relative z-10 flex items-center justify-between px-6 py-3 bg-white border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            {total > 0 && (
-              <p className="text-[13px] text-slate-500">
-                <span className="font-semibold text-slate-800">{total.toLocaleString('en-IN')}</span> properties
-              </p>
-            )}
-            <button
-              onClick={() => { if (selectionMode) clearSelection(); else setSelectionMode(true); }}
-              className={[
-                'h-7 rounded-lg px-3 text-xs font-semibold border transition-all duration-150',
-                selectionMode
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                  : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400 hover:text-slate-700',
-              ].join(' ')}
-            >
-              {selectionMode ? 'Cancel' : 'Select'}
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
+      {/* ── TOOLBAR ── */}
+      <div className="mt-4 flex items-center justify-between gap-3">
+        <p className="text-[14px] text-slate-500">
+          <span className="text-[18px] font-bold text-[#0B1F14]">{loading ? '—' : total.toLocaleString('en-IN')}</span>{' '}
+          properties
+        </p>
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <ArrowUpDown className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <select
               value={sort}
               onChange={(e) => {
@@ -338,54 +299,49 @@ export default function PropertiesClient() {
                 params.set('page', '1');
                 router.push(`?${params.toString()}`);
               }}
-              className="h-8 rounded-lg border border-slate-200 bg-white px-3 pr-7 text-xs font-medium text-slate-600 focus:outline-none focus:border-slate-400 appearance-none"
+              aria-label="Sort"
+              className="h-9 appearance-none rounded-full bg-white pl-8 pr-4 text-[13px] font-medium text-slate-700 ring-1 ring-inset ring-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-400"
             >
-              {SORT_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
+              {SORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
-            <div className="flex gap-1">
-              <button className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#0B1F14] bg-[#0B1F14] text-white">
-                <LayoutGrid className="h-3.5 w-3.5" />
-              </button>
-              <button className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-slate-600 transition-all">
-                <List className="h-3.5 w-3.5" />
-              </button>
-            </div>
           </div>
+          <button
+            onClick={() => (selectionMode ? clearSelection() : setSelectionMode(true))}
+            className={[
+              'inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold transition-all',
+              selectionMode ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-slate-700 ring-1 ring-inset ring-slate-200',
+            ].join(' ')}
+          >
+            <CheckSquare className="h-3.5 w-3.5" />
+            {selectionMode ? 'Cancel' : 'Select'}
+          </button>
         </div>
       </div>
 
       {/* ── GRID ── */}
-      <div className="mt-5">
+      <div className="mt-4">
         {loading && (
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-            {Array.from({ length: LIMIT }).map((_, i) => <SkeletonCard key={i} />)}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)}
           </div>
         )}
 
         {!loading && items.length === 0 && (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white py-20 text-center">
-            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-2xl">🏠</div>
-            <p className="text-[15px] font-semibold text-slate-800">No properties found</p>
-            <p className="mt-1 text-[13px] text-slate-400">Try adjusting your filters or add a new listing.</p>
+          <div className="flex flex-col items-center justify-center rounded-3xl bg-white px-6 py-16 text-center">
+            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-2xl">🏠</div>
+            <p className="text-[15px] font-semibold text-[#0B1F14]">No properties found</p>
+            <p className="mt-1 max-w-xs text-[13px] text-slate-500">Try widening your filters, or add a listing yourself.</p>
           </div>
         )}
 
         {items.length > 0 && (
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {items.map((property) => (
               <div
                 key={property.id}
                 className="relative cursor-pointer"
                 onMouseEnter={() => router.prefetch(`/v2/properties/${property.id}`)}
-                onClick={() => {
-                  if (!selectionMode) {
-                    sessionStorage.setItem(SCROLL_KEY, String(window.scrollY));
-                    setNavigatingId(property.id);
-                    router.push(`/v2/properties/${property.id}`);
-                  }
-                }}
+                onClick={() => { if (!selectionMode) openProperty(property.id); }}
               >
                 <PropertyCard
                   property={property}
@@ -393,15 +349,11 @@ export default function PropertiesClient() {
                   selected={Boolean(selectedMap[property.id])}
                   savedInCollection={savedMap[property.id] ?? false}
                   onToggleSelect={() => toggleSelect(property)}
-                  onView={() => {
-                    sessionStorage.setItem(SCROLL_KEY, String(window.scrollY));
-                    setNavigatingId(property.id);
-                    router.push(`/v2/properties/${property.id}`);
-                  }}
+                  onView={() => openProperty(property.id)}
                 />
                 {navigatingId === property.id && (
-                  <div className="absolute inset-0 rounded-2xl bg-white/70 flex items-center justify-center backdrop-blur-[1px] pointer-events-none">
-                    <div className="h-4 w-4 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl bg-white/70 backdrop-blur-[1px]">
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
                   </div>
                 )}
               </div>
@@ -409,83 +361,69 @@ export default function PropertiesClient() {
           </div>
         )}
 
-        {/* ── PAGINATION ── */}
+        {/* Clears the fixed mobile filter dock — approximate; adjust if the
+            dock's height (chip rows wrap) doesn't match in practice. */}
+        <div className="h-32 lg:hidden" aria-hidden="true" />
+
         {pages > 1 && (
-          <div className="mt-8 flex items-center justify-center gap-1.5">
-            <PageBtn
-              disabled={page <= 1}
-              onClick={() => router.push(`?${updateParam(searchParams, 'page', page - 1)}`)}
-              aria-label="Previous"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
+          <div className="mt-8 mb-4 flex items-center justify-center gap-1">
+            <PageBtn disabled={page <= 1} onClick={() => router.push(`?${updateParam(searchParams, 'page', page - 1)}`)} aria-label="Previous">
+              <ChevronLeft className="h-4 w-4" />
             </PageBtn>
             {buildPageRange(page, pages).map((p, i) =>
               p === 'e' ? (
-                <span key={`el-${i}`} className="w-8 text-center text-xs text-slate-400">…</span>
+                <span key={`el-${i}`} className="w-6 text-center text-[13px] text-slate-400">…</span>
               ) : (
-                <PageBtn
-                  key={p}
-                  active={p === page}
-                  onClick={() => router.push(`?${updateParam(searchParams, 'page', p as number)}`)}
-                >
+                <PageBtn key={p} active={p === page} onClick={() => router.push(`?${updateParam(searchParams, 'page', p as number)}`)}>
                   {p}
                 </PageBtn>
-              )
+              ),
             )}
-            <PageBtn
-              disabled={page >= pages}
-              onClick={() => router.push(`?${updateParam(searchParams, 'page', page + 1)}`)}
-              aria-label="Next"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
+            <PageBtn disabled={page >= pages} onClick={() => router.push(`?${updateParam(searchParams, 'page', page + 1)}`)} aria-label="Next">
+              <ChevronRight className="h-4 w-4" />
             </PageBtn>
           </div>
         )}
       </div>
 
-      {/* ── FLOATING SELECTION BAR ── */}
-      <div className={[
-        'fixed bottom-6 left-1/2 z-50 -translate-x-1/2',
-        'flex min-w-[340px] items-center gap-4 rounded-2xl',
-        'bg-[#0B1F14] px-5 py-3.5',
-        'border border-white/10 shadow-2xl',
-        'transition-all duration-300 ease-out',
-        selectedCount > 0
-          ? 'translate-y-0 opacity-100 pointer-events-auto'
-          : 'translate-y-6 opacity-0 pointer-events-none',
-      ].join(' ')}>
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-[11px] font-bold text-white">
-            {selectedCount}
-          </span>
-          <span className="text-[13px] font-medium text-white/90">
-            {selectedCount === 1 ? 'property' : 'properties'} selected
-          </span>
-        </div>
+      {/* ── SELECTION BAR — sits above the mobile bottom nav ── */}
+      <div
+        className={[
+          'fixed inset-x-3 bottom-[calc(11rem+env(safe-area-inset-bottom))] z-40 lg:inset-x-auto lg:bottom-6 lg:left-1/2 lg:-translate-x-1/2',
+          'flex items-center gap-3 rounded-2xl bg-[#0B1F14] px-4 py-3 shadow-2xl lg:min-w-[380px]',
+          'transition-all duration-300 ease-out',
+          selectedCount > 0 ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-4 opacity-0',
+        ].join(' ')}
+      >
+        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-[12px] font-bold text-white">
+          {selectedCount}
+        </span>
+        <span className="text-[14px] font-medium text-white/90">selected</span>
         <div className="ml-auto flex items-center gap-2">
           <button
             onClick={clearSelection}
-            className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white/60 hover:bg-white/20 hover:text-white transition-colors"
+            aria-label="Clear selection"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/70 transition-colors hover:bg-white/20 hover:text-white"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </button>
           <button
             onClick={() => setShareOpen(true)}
             disabled={selectedCount === 0}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-4 py-1.5 text-[13px] font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-150"
+            className="inline-flex h-9 items-center gap-2 rounded-full bg-[#25D366] px-4 text-[13px] font-semibold text-white disabled:opacity-50"
           >
-            <Share2 className="h-3.5 w-3.5" />
-            Share via WhatsApp
+            <Share2 className="h-4 w-4" />
+            Share
           </button>
-
         </div>
       </div>
-          {shareOpen && (
-            <ShareMultiplePropertiesModal
-              propertiesMap={selectedMap}
-              onClose={() => { setShareOpen(false); clearSelection(); }}
-            />
-          )}
+
+      {shareOpen && (
+        <ShareMultiplePropertiesModal
+          propertiesMap={selectedMap}
+          onClose={() => { setShareOpen(false); clearSelection(); }}
+        />
+      )}
     </>
   );
 }

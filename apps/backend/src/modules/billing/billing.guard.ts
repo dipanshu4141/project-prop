@@ -17,7 +17,6 @@ export class BillingGuard implements CanActivate {
   const req = context.switchToHttp().getRequest();
   
   // DEBUG — remove after fixing
-  console.log('[BillingGuard] fired, path:', req.path, 'cookies:', req.cookies);
     const skip = this.reflector.getAllAndOverride<boolean>('skipBilling', [
         context.getHandler(),
         context.getClass(),

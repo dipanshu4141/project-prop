@@ -490,6 +490,8 @@ import {
 } from "lucide-react";
 import useSWR from 'swr';
 import { fetcher } from '@/lib/fetcher';
+import { DueFollowUps } from '@/components/v2/dashboard/DueFollowUps';
+import { PushAlertsCard } from '@/components/v2/dashboard/PushAlertsCard';
 
 
 /* ------------------------------------------------------------------ */
@@ -514,6 +516,9 @@ type DashboardStats = {
   listingsThisMonth: number;
   dealsInProgress: number;
   commissionThisMonth: number;
+  requirementsThisMonth?: number;
+  matchesContactedThisMonth?: number;
+  dealsStartedThisMonth?: number;
 };
 
 /* ------------------------------------------------------------------ */
@@ -771,6 +776,12 @@ export default function DashboardPage() {
     <PageContainer className="bg-[#F7F5F0]">
       <PageHeader title="Dashboard" />
 
+      {/* Renders nothing when no follow-ups are due, so the wrapper hides too. */}
+      <div className="mb-4 space-y-3 [&:empty]:hidden">
+        <PushAlertsCard />
+        <DueFollowUps />
+      </div>
+
       {/* ── STATS: 2-col mobile → 4-col desktop ── */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
         <StatCard
@@ -805,6 +816,25 @@ export default function DashboardPage() {
           accent="violet"
           href="/v2/deals"
         />
+      </div>
+
+      {/* ── THIS MONTH — what GrowCliento did for you ── */}
+      <div className="mt-3 rounded-2xl border border-slate-100 bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+        <p className="mb-3 text-[12px] font-medium text-slate-500">{currentMonth}</p>
+        <div className="grid grid-cols-3 gap-2">
+          {[
+            { label: 'Requirements captured', value: stats.requirementsThisMonth ?? 0, href: '/v2/requirements' },
+            { label: 'Matches contacted',     value: stats.matchesContactedThisMonth ?? 0, href: '/v2/requirements' },
+            { label: 'Deals started',         value: stats.dealsStartedThisMonth ?? 0, href: '/v2/deals' },
+          ].map((m) => (
+            <Link key={m.label} href={m.href} className="rounded-xl bg-slate-50 px-3 py-3 text-center hover:bg-slate-100">
+              <p className="text-[22px] font-bold leading-none text-slate-900" style={{ fontFamily: "'Outfit', sans-serif" }}>
+                {m.value}
+              </p>
+              <p className="mt-1.5 text-[11px] leading-tight text-slate-500">{m.label}</p>
+            </Link>
+          ))}
+        </div>
       </div>
 
       {/* TO — show groups nudge when no listings yet: */}

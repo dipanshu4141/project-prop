@@ -10,6 +10,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { v4 as uuidv4 } from 'uuid';
 import { ConfirmUploadDto, RequestPresignedUrlDto, ShareTocommunityDto } from './media.dto';
 import { MediaSource } from '@prisma/client';
+import { ListingRefService } from '../catalog/listing-ref.service';
 
 // Free quota for base plan — 500MB in bytes
 const FREE_QUOTA_BYTES = 500 * 1024 * 1024;
@@ -28,7 +29,10 @@ export class MediaService {
   private r2: S3Client;
   private bucket: string;
 
-  constructor(private prisma: PrismaService) {
+  constructor(
+    private prisma: PrismaService,
+    private refs: ListingRefService,
+  ) {
     this.bucket = process.env.R2_BUCKET_NAME!;
     this.r2 = new S3Client({
       region: 'auto',
@@ -145,28 +149,21 @@ export class MediaService {
 
   // ─── PRESIGNED URL ────────────────────────────────────────
 
-  async requestPresignedUrl(workspaceId: string, dto: RequestPresignedUrlDto) {
-    // 1. Quota check before issuing URL
+    async requestPresignedUrl(workspaceId: string, dto: RequestPresignedUrlDto) {
     await this.checkQuota(workspaceId, dto.sizeBytes);
 
-    // 2. Validate listing belongs to this workspace
-    const listing = await this.prisma.workspaceListing.findFirst({
-      where: { id: dto.listingId, workspaceId },
-    });
-    if (!listing) throw new NotFoundException('Listing not found');
+    // Accepts a catalog id or a legacy listing id.
+    const listing = await this.refs.resolveOrThrow(workspaceId, dto.listingId);
 
-    // 3. Build R2 key
     const ext = this.mimeToExt(dto.mimeType);
-    const r2Key = `${workspaceId}/${dto.listingId}/${uuidv4()}${ext}`;
+    const r2Key = `${workspaceId}/${listing.id}/${uuidv4()}${ext}`;
 
-    // 4. Generate presigned PUT URL — expires in 10 minutes
     const command = new PutObjectCommand({
       Bucket: this.bucket,
       Key: r2Key,
       ContentType: dto.mimeType,
       ContentLength: dto.sizeBytes,
     });
-
     const presignedUrl = await getSignedUrl(this.r2, command, { expiresIn: 600 });
 
     return { presignedUrl, r2Key };
@@ -175,83 +172,64 @@ export class MediaService {
   // ─── CONFIRM UPLOAD ───────────────────────────────────────
   // Called by frontend AFTER successful PUT to R2
 
-  async confirmUpload(workspaceId: string, userId: string, dto: ConfirmUploadDto) {
-    // Re-check quota with exact size
+    async confirmUpload(workspaceId: string, userId: string, dto: ConfirmUploadDto) {
     await this.checkQuota(workspaceId, dto.sizeBytes);
 
-    // Get listing first — need canonicalPropertyId
-    const listing = await this.prisma.workspaceListing.findFirst({
-        where: { id: dto.listingId, workspaceId },
-        select: { canonicalPropertyId: true },
-    });
-    if (!listing) throw new NotFoundException('Listing not found');
+    const listing = await this.refs.resolveOrThrow(workspaceId, dto.listingId);
 
-    const publicUrl = `${process.env.R2_PUBLIC_URL}/${dto.r2Key}`;
+    // The key must belong to this workspace — stops confirming someone else's upload.
+    if (!dto.r2Key.startsWith(`${workspaceId}/`)) throw new ForbiddenException('Invalid upload key');
 
-    const media = await this.prisma.media.create({
-        data: {
-        listingId: dto.listingId,
+    return this.prisma.media.create({
+      data: {
+        catalogListingId: listing.id,
         workspaceId,
         uploadedById: userId,
         r2Key: dto.r2Key,
-        url: publicUrl,
+        url: `${process.env.R2_PUBLIC_URL}/${dto.r2Key}`,
         type: dto.type as any,
         mimeType: dto.mimeType,
         sizeBytes: dto.sizeBytes,
         isCompressed: dto.isCompressed ?? true,
-        isShared: true,
+        isShared: false, // private until the realtor taps Share
         source: MediaSource.BROKER_UPLOAD,
         countedInQuota: true,
         canonicalPropertyId: listing.canonicalPropertyId,
-        },
+      },
     });
-
-    return media;
-    }
+  }
 
   // ─── GET LISTING MEDIA ────────────────────────────────────
 
-  async getListingMedia(workspaceId: string, listingId: string) {
-    const listing = await this.prisma.workspaceListing.findFirst({
-        where: { id: listingId, workspaceId },
-        select: { id: true, canonicalPropertyId: true },
+    async getListingMedia(workspaceId: string, listingId: string) {
+    const listing = await this.refs.resolveOrThrow(workspaceId, listingId);
+
+    const select = {
+      id: true, url: true, type: true, mimeType: true,
+      sizeBytes: true, isCompressed: true, isShared: true,
+      source: true, countedInQuota: true, createdAt: true,
+      workspaceId: true,
+    } as const;
+
+    // Mine on this listing, plus anything shared on this listing or the same real property.
+    const rows = await this.prisma.media.findMany({
+      where: {
+        deletedAt: null,
+        OR: [
+          { catalogListingId: listing.id, workspaceId },
+          { catalogListingId: listing.id, isShared: true },
+          { canonicalPropertyId: listing.canonicalPropertyId, isShared: true },
+        ],
+      },
+      orderBy: { createdAt: 'asc' },
+      select,
     });
-    if (!listing) throw new NotFoundException('Listing not found');
 
-    // Fetch this workspace's own media for this listing
-    const ownMedia = await this.prisma.media.findMany({
-        where: { listingId, deletedAt: null },
-        orderBy: { createdAt: 'asc' },
-        select: {
-        id: true, url: true, type: true, mimeType: true,
-        sizeBytes: true, isCompressed: true, isShared: true,
-        source: true, countedInQuota: true, createdAt: true,
-        workspaceId: true,
-        },
-    });
-
-    // Fetch shared media from OTHER workspaces for the same canonical property
-    const communityMedia = listing.canonicalPropertyId
-        ? await this.prisma.media.findMany({
-            where: {
-            canonicalPropertyId: listing.canonicalPropertyId,
-            isShared: true,
-            deletedAt: null,
-            workspaceId: { not: workspaceId }, // exclude own workspace
-            },
-            orderBy: { createdAt: 'asc' },
-            select: {
-            id: true, url: true, type: true, mimeType: true,
-            sizeBytes: true, isCompressed: true, isShared: true,
-            source: true, countedInQuota: true, createdAt: true,
-            workspaceId: true,
-            },
-        })
-        : [];
-
-    // Merge — own media first, then community
-    return [...ownMedia, ...communityMedia];
-    }
+    // Own first, then other realtors' shared media
+    const own = rows.filter((m) => m.workspaceId === workspaceId);
+    const others = rows.filter((m) => m.workspaceId !== workspaceId);
+    return [...own, ...others];
+  }
 
   // ─── DELETE MEDIA ─────────────────────────────────────────
 
@@ -349,7 +327,7 @@ export class MediaService {
 
     return this.prisma.media.create({
       data: {
-        listingId,
+        catalogListingId: listingId,
         workspaceId,
         r2Key,
         url: publicUrl,

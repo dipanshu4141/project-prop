@@ -1,13 +1,15 @@
 import { Module } from '@nestjs/common';
-import { PropertiesService } from './properties.service';
-import { PropertiesController } from './properties.controller';
 import { PrismaModule } from '../../core/prisma/prisma.module';
 import { AiParserModule } from '../../ai/property-parser/ai-parser/ai-parser.module';
+import { ListingRefModule } from '../catalog/listing-ref.module';
+import { PropertiesService } from './properties.service';
+import { PropertiesController } from './properties.controller';
+import { ListingLifecycleService } from './listing-lifecycle.service';
 
 @Module({
-  imports: [PrismaModule, AiParserModule],
+  imports: [PrismaModule, AiParserModule, ListingRefModule],
   controllers: [PropertiesController],
-  providers: [PropertiesService],
+  providers: [PropertiesService, ListingLifecycleService],
   exports: [PropertiesService],
 })
 export class PropertiesModule {}

@@ -4,54 +4,79 @@ import {
   OnModuleInit,
   OnModuleDestroy,
 } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { useDbAuthState } from './db-auth-state';
 import {
   makeWASocket,
   DisconnectReason,
   WASocket,
   proto,
+  fetchLatestBaileysVersion,
 } from '@whiskeysockets/baileys';
-
 import { Boom } from '@hapi/boom';
 import * as crypto from 'crypto';
+import P from 'pino';
+import { IngestionPhone } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AiParserService } from '../../ai/property-parser/ai-parser/ai-parser.service';
-import { PropertiesService } from '../properties/properties.service';
 import { PreClassifierService } from '../messages/pre-classifier.service';
-import { IngestionPhone } from '@prisma/client';
-import { fetchLatestBaileysVersion } from '@whiskeysockets/baileys';
-import P from 'pino';
-
+import { CatalogService } from '../catalog/catalog.service';
+import { isWorker } from '../../common/runtime';
+import { ConcurrencyQueue } from '../../common/concurrency-queue';
 
 type SessionStatus = 'CONNECTED' | 'DISCONNECTED' | 'QR_PENDING' | 'CONNECTING';
 
 interface SessionMeta {
   socket: WASocket;
   status: SessionStatus;
-  syncDone: boolean;  
+  syncDone: boolean;
+}
+
+/* ── Processing queue tunables ── */
+const MAX_PENDING = 2000;                    // beyond this, messages wait for the sweeper
+const MAX_ATTEMPTS = 5;
+const RETRY_WINDOW_MS = 24 * 60 * 60 * 1000; // never retry anything older than a day
+const SWEEP_GRACE_MS = 2 * 60 * 1000;        // backoff base: 2m, 6m, 18m, 54m, 162m
+
+function sha256(text: string): string {
+  return crypto.createHash('sha256').update(text).digest('hex');
 }
 
 @Injectable()
 export class IngestionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(IngestionService.name);
   private sessions = new Map<string, SessionMeta>();
+  private readonly starting = new Set<string>();
+  private readonly startedAt = new Date();
+  private lastGroupMessageAt: Date | null = null;
+
+  // Bounded concurrency: a burst can't exhaust the DB pool or hammer Gemini.
+  private readonly queue = new ConcurrencyQueue(Number(process.env.PROCESS_CONCURRENCY ?? 3), MAX_PENDING);
+  private readonly inFlight = new Set<string>();
 
   constructor(
     private prisma: PrismaService,
     private aiParser: AiParserService,
-    private properties: PropertiesService,
     private preClassifier: PreClassifierService,
+    private catalog: CatalogService,
   ) {}
 
+  /** Heartbeat for the watchdog — last subscribed-group message seen since boot. */
+  getLastMessageAt(): Date {
+    return this.lastGroupMessageAt ?? this.startedAt;
+  }
 
-
-
-
+  /** Messages waiting or being processed right now. */
+  queueDepth(): number {
+    return this.queue.size;
+  }
 
   async onModuleInit() {
-    const phones = await this.prisma.ingestionPhone.findMany({
-      where: { active: true },
-    });
+    if (!isWorker()) {
+      this.logger.log('RUN_WORKER=false — WhatsApp sessions, processing and crons run in the worker');
+      return;
+    }
+    const phones = await this.prisma.ingestionPhone.findMany({ where: { active: true } });
     for (const phone of phones) {
       await this.startSession(phone).catch((err) =>
         this.logger.error(`Failed to start session for ${phone.phone}: ${err.message}`),
@@ -69,103 +94,90 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
   // ─── Session Management ────────────────────────────────────────────────────
 
   async startSession(phone: IngestionPhone) {
-    if (this.sessions.has(phone.id)) {
+    if (!isWorker()) return; // the worker's reconcile picks the phone up within a minute
+    if (this.sessions.has(phone.id) || this.starting.has(phone.id)) {
       this.logger.warn(`Session for ${phone.phone} already running`);
-      
       return;
     }
+    this.starting.add(phone.id);
 
-    const { state, saveCreds } = await useDbAuthState(this.prisma, phone.id);
+    try {
+      const { state, saveCreds } = await useDbAuthState(this.prisma, phone.id);
 
-    const { version } = await fetchLatestBaileysVersion();
-    const sock = makeWASocket({
-    version,
-    auth: state,
-    printQRInTerminal: false,
-    logger: P({ level: 'silent' }),
-    browser: ['GrowCliento', 'Chrome', '120.0.0'],
-    });
+      const { version } = await fetchLatestBaileysVersion();
+      const sock = makeWASocket({
+        version,
+        auth: state,
+        printQRInTerminal: false,
+        logger: P({ level: 'silent' }),
+        browser: ['GrowCliento', 'Chrome', '120.0.0'],
+      });
 
-    // In startSession(), where session is set:
-    this.sessions.set(phone.id, { socket: sock, status: 'CONNECTING', syncDone: false });
+      this.sessions.set(phone.id, { socket: sock, status: 'CONNECTING', syncDone: false });
 
-    sock.ev.on('creds.update', saveCreds);
+      sock.ev.on('creds.update', saveCreds);
 
-    sock.ev.on('connection.update', async (update) => {
-      const { connection, lastDisconnect, qr } = update;
+      sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
 
-      if (qr) {
-        this.sessions.get(phone.id)!.status = 'QR_PENDING';
-        await this.prisma.ingestionPhone.update({
-          where: { id: phone.id },
-          data: { qrCode: qr },
-        });
-        this.logger.log(`QR ready for ${phone.phone}`);
-        this.logger.log(`QR saved to DB for ${phone.phone}`);
-      }
-
-      if (connection === 'open') {
-        const meta = this.sessions.get(phone.id);
-        if (meta) meta.status = 'CONNECTED';
-        await this.prisma.ingestionPhone.update({
-          where: { id: phone.id },
-          data: { qrCode: null },
-        });
-        this.logger.log(`Connected: ${phone.phone}`);
-        // Delay sync — WA rate-limits groupFetchAllParticipating if called immediately
-        setTimeout(() => this.syncGroups(phone.id, sock), 30000);
-      }
-
-      if (connection === 'close') {
-        const reason = (lastDisconnect?.error as Boom)?.output?.statusCode;
-        this.logger.warn(`Disconnected: ${phone.phone}, reason=${reason}`);
-
-        const meta = this.sessions.get(phone.id);
-        if (meta) meta.status = 'DISCONNECTED';
-
-        const isLoggedOut = reason === DisconnectReason.loggedOut; // 401
-        const isRejected  = reason === 405;
-
-        const fresh = await this.prisma.ingestionPhone.findUnique({
-          where: { id: phone.id },
-        });
-
-        // Release the dead socket's listeners/state before reconnecting
-        try {
-          sock.ev.removeAllListeners('connection.update');
-          sock.ev.removeAllListeners('creds.update');
-          sock.ev.removeAllListeners('messages.upsert');
-          sock.end(undefined);
-        } catch {}
-
-        if (fresh?.active) {
-          this.sessions.delete(phone.id);
-          if (isLoggedOut || isRejected) {
-            // Clear DB auth state so fresh QR is generated
-            await this.prisma.waAuthState.deleteMany({
-              where: { id: { startsWith: `${phone.id}:` } },
-            });
-          }
-          setTimeout(() => this.startSession(fresh), 3000);
-        } else {
-          this.sessions.delete(phone.id);
+        if (qr) {
+          const meta = this.sessions.get(phone.id);
+          if (meta) meta.status = 'QR_PENDING';
+          await this.prisma.ingestionPhone.update({ where: { id: phone.id }, data: { qrCode: qr } });
+          this.logger.log(`QR saved to DB for ${phone.phone}`);
         }
-      }
-    });
 
-    sock.ev.on('messages.upsert', async ({ messages, type }) => {
-      if (type !== 'notify') return;
-      for (const msg of messages) {
-        await this.handleMessage(msg, phone.id).catch((err) =>
-          this.logger.error(`handleMessage error: ${err.message}`),
-        );
-      }
-    });
+        if (connection === 'open') {
+          const meta = this.sessions.get(phone.id);
+          if (meta) meta.status = 'CONNECTED';
+          await this.prisma.ingestionPhone.update({ where: { id: phone.id }, data: { qrCode: null } });
+          this.logger.log(`Connected: ${phone.phone}`);
+          // Delay sync — WA rate-limits groupFetchAllParticipating if called immediately
+          setTimeout(() => this.syncGroups(phone.id, sock), 30000);
+        }
 
-    // Keep groups table in sync when group metadata changes
-    // sock.ev.on('groups.update', async () => {
-    //   await this.syncGroups(phone.id, sock);
-    // });
+        if (connection === 'close') {
+          const reason = (lastDisconnect?.error as Boom)?.output?.statusCode;
+          this.logger.warn(`Disconnected: ${phone.phone}, reason=${reason}`);
+
+          const meta = this.sessions.get(phone.id);
+          if (meta) meta.status = 'DISCONNECTED';
+
+          const isLoggedOut = reason === DisconnectReason.loggedOut; // 401
+          const isRejected  = reason === 405;
+
+          const fresh = await this.prisma.ingestionPhone.findUnique({ where: { id: phone.id } });
+
+          // Release the dead socket's listeners/state before reconnecting
+          try {
+            sock.ev.removeAllListeners('connection.update');
+            sock.ev.removeAllListeners('creds.update');
+            sock.ev.removeAllListeners('messages.upsert');
+            sock.end(undefined);
+          } catch {}
+
+          this.sessions.delete(phone.id);
+          if (fresh?.active) {
+            if (isLoggedOut || isRejected) {
+              // Clear DB auth state so a fresh QR is generated
+              await this.prisma.waAuthState.deleteMany({ where: { id: { startsWith: `${phone.id}:` } } });
+            }
+            setTimeout(() => this.startSession(fresh), 3000);
+          }
+        }
+      });
+
+      sock.ev.on('messages.upsert', async ({ messages, type }) => {
+        if (type !== 'notify') return;
+        for (const msg of messages) {
+          await this.handleMessage(msg, phone.id).catch((err) =>
+            this.logger.error(`handleMessage error: ${err.message}`),
+          );
+        }
+      });
+    } finally {
+      this.starting.delete(phone.id);
+    }
   }
 
   async stopSession(phoneId: string) {
@@ -175,26 +187,45 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
     this.sessions.delete(phoneId);
   }
 
+  /** Worker only: start sessions for newly added phones, stop removed ones. */
+  @Cron(CronExpression.EVERY_MINUTE)
+  async reconcileSessions() {
+    if (!isWorker()) return;
+    const phones = await this.prisma.ingestionPhone.findMany({ where: { active: true } });
+    const activeIds = new Set(phones.map((p) => p.id));
+    for (const p of phones) {
+      if (!this.sessions.has(p.id) && !this.starting.has(p.id)) {
+        await this.startSession(p).catch((err) => this.logger.error(`reconcile start ${p.phone}: ${err.message}`));
+      }
+    }
+    for (const id of [...this.sessions.keys()]) {
+      if (!activeIds.has(id)) await this.stopSession(id);
+    }
+  }
+
+  // ─── Manual ingestion (user-initiated, low volume — runs inline) ───────────
 
   async ingestManual(input: { workspaceId: string; text: string; sender?: string }) {
     const { workspaceId, text, sender } = input;
-    const hash = crypto.createHash('sha256').update(text).digest('hex');
+    const hash = sha256(text);
     const messageKey = `manual-${workspaceId}-${hash}`;
 
     const cached = await this.prisma.globalMessageCache.findUnique({ where: { hash } });
 
     const savedMessage = await this.prisma.message.upsert({
-        where: { messageKey },
-        create: { messageKey, rawText: text, groupName: 'MANUAL', sender, receivedAt: new Date(), workspaceId },
-        update: {},
+      where: { messageKey },
+      create: { messageKey, rawText: text, groupName: 'MANUAL', sender, receivedAt: new Date(), workspaceId, processedAt: new Date() },
+      update: {},
     }).catch(() => null);
 
     const messageId = savedMessage?.id ?? '';
 
     if (cached) {
-        await this.prisma.globalMessageCache.update({ where: { hash }, data: { hitCount: { increment: 1 } } });
-        await this.properties.createFromAi(workspaceId, messageId, cached.aiResult as any, sender ?? null);
-        return;
+
+      await this.catalog.ingestMessage({
+        messageId, aiResult: cached.aiResult as any, sender: sender ?? null, seenAt: new Date(), ownerWorkspaceId: workspaceId,
+      });
+      return;
     }
 
     const classified = this.preClassifier.classify(text);
@@ -206,89 +237,34 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.globalMessageCache.upsert({
       where:  { hash },
       create: { hash, aiResult: outcome.data as any },
-      update: { hitCount: { increment: 1 } },
+      update: {},
     });
-    await this.properties.createFromAi(workspaceId, messageId, outcome.data, sender ?? null);
-    }
+
+    await this.catalog.ingestMessage({
+      messageId, aiResult: outcome.data, sender: sender ?? null, seenAt: new Date(), ownerWorkspaceId: workspaceId,
+    });
+  }
+
+  // ─── Backfill (only the group just subscribed; no per-workspace copies) ───
 
 
-    // Add after ingestManual() and before handleMessage()
-
-    async backfillWorkspace(workspaceId: string) {
-      const subscriptions = await this.prisma.groupSubscription.findMany({
-        where: { workspaceId, active: true },
-        include: { group: true },
-      });
-
-      let created = 0;
-      let skipped = 0;
-
-      for (const sub of subscriptions) {
-        const messages = await this.prisma.message.findMany({
-          where: { groupName: sub.group.groupName },
-          orderBy: { receivedAt: 'desc' },
-          take: 500,
-        });
-
-        for (const msg of messages) {
-          const existing = await this.prisma.workspaceListing.findFirst({
-            where: { workspaceId, messageId: msg.id },
-          });
-          if (existing) { skipped++; continue; }
-
-          const hash = crypto.createHash('sha256').update(msg.rawText).digest('hex');
-          const cached = await this.prisma.globalMessageCache.findUnique({ where: { hash } });
-          if (!cached) { skipped++; continue; }
-
-          // Create ws-scoped message copy so createFromAi guard passes
-          const wsMessageKey = `${msg.messageKey}:backfill:${workspaceId}`;
-          const wsCopy = await this.prisma.message.upsert({
-            where: { messageKey: wsMessageKey },
-            create: {
-              messageKey: wsMessageKey,
-              rawText: msg.rawText,
-              groupName: msg.groupName,
-              sender: msg.sender,
-              receivedAt: msg.receivedAt,
-              workspaceId,
-            },
-            update: {},
-          }).catch(() => null);
-
-          await this.properties
-            .createFromAi(workspaceId, wsCopy?.id ?? msg.id, cached.aiResult as any, msg.sender ?? null)
-            .catch(() => {});
-          created++;
-        }
-      }
-
-      this.logger.log(`Backfill ws=${workspaceId}: created=${created} skipped=${skipped}`);
-      return { created, skipped };
-    }
-  // ─── Message Handling ──────────────────────────────────────────────────────
+  // ─── Message intake: save, then queue ──────────────────────────────────────
 
   private async handleMessage(msg: proto.IWebMessageInfo, phoneId: string) {
     const groupJid = msg.key?.remoteJid;
     if (!groupJid?.endsWith('@g.us')) return;
-    
 
-    const text =
-      msg.message?.conversation ||
-      msg.message?.extendedTextMessage?.text ||
-      '';
+    const text = msg.message?.conversation || msg.message?.extendedTextMessage?.text || '';
     if (!text.trim()) return;
 
     const sender = msg.key?.participant || groupJid || '';
 
-    // 0. Check for private group linking code PAI-XXXX
+    // Private group linking code PAI-XXXX
     const paiMatch = text.trim().match(/^PAI-[A-Z0-9]{4}$/);
     if (paiMatch) {
       const code = paiMatch[0];
-      const request = await this.prisma.privateGroupRequest.findUnique({
-        where: { code },
-      });
+      const request = await this.prisma.privateGroupRequest.findUnique({ where: { code } });
       if (request && request.status === 'PENDING' && request.expiresAt > new Date()) {
-        // Try to get group name from socket directly
         const meta = this.sessions.get(phoneId);
         let groupName = groupJid;
         if (meta?.socket) {
@@ -298,10 +274,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
           } catch {}
         }
 
-        // Also upsert the group into DB with correct name
-                // Only claim ownership on first creation. Never overwrite workspaceId
-        // on update — a second workspace posting a valid code should get
-        // their own subscription, not steal the group from whoever linked it first.
+        // Only claim ownership on first creation; never overwrite workspaceId on update.
         const group = await this.prisma.ingestionGroup.upsert({
           where: { groupJid_ingestionPhoneId: { groupJid, ingestionPhoneId: phoneId } },
           create: {
@@ -332,128 +305,177 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    // 1. Find active subscriptions for this group
-    const subscriptions = await this.prisma.groupSubscription.findMany({
-      where: {
-        group: { groupJid, ingestionPhoneId: phoneId },
-        active: true,
-      },
-      include: { group: true },
+    // Every group the ingestion numbers are in is ingested — subscribing is no longer
+    // needed to see listings. Groups joined after the last sync are registered here.
+    let group = await this.prisma.ingestionGroup.findUnique({
+      where: { groupJid_ingestionPhoneId: { groupJid, ingestionPhoneId: phoneId } },
+      select: { id: true, groupName: true },
     });
-
-    if (!subscriptions.length) return;
-
-    const groupName = subscriptions[0].group.groupName;
-    const workspaceIds = subscriptions.map((s) => s.workspaceId);
-
-    // 2. L0 — SHA-256 dedup via GlobalMessageCache
-    const hash = crypto.createHash('sha256').update(text).digest('hex');
-    const cached = await this.prisma.globalMessageCache.findUnique({
-      where: { hash },
-    });
-
-        // 3. Store ONE global message row for this group+content — no per-workspace copies
-        const messageKey = `${groupJid}:${hash}`;
-        const saved = await this.prisma.message.upsert({
-          where: { messageKey },
-          create: {
-            messageKey,
-            rawText: text,
-            groupName,
-            sender,
-            receivedAt: new Date(),
-            workspaceId: workspaceIds[0],
-          },
-          update: {},
-        }).catch(() => null);
-        const messageId = saved?.id ?? '';
-
-    if (cached) {
-      await this.prisma.globalMessageCache.update({
-        where: { hash },
-        data: { hitCount: { increment: 1 } },
+    if (!group) {
+      let groupName = groupJid;
+      const meta = this.sessions.get(phoneId);
+      try {
+        if (meta?.socket) groupName = (await meta.socket.groupMetadata(groupJid)).subject ?? groupJid;
+      } catch {}
+      group = await this.prisma.ingestionGroup.upsert({
+        where: { groupJid_ingestionPhoneId: { groupJid, ingestionPhoneId: phoneId } },
+        create: { groupJid, groupName, ingestionPhoneId: phoneId },
+        update: {},
+        select: { id: true, groupName: true },
       });
-      for (const wsId of workspaceIds) {
-        await this.properties
-          .createFromAi(wsId, messageId, cached.aiResult as any, sender)
-          .catch((err) =>
-            this.logger.error(`createFromAi(cached) ws=${wsId}: ${err.message}`),
-          );
+    }
+
+    this.lastGroupMessageAt = new Date();
+
+    const now = new Date();
+    const messageKey = `${groupJid}:${sha256(text)}`;
+
+    // Save first — a crash or AI failure can no longer lose the message.
+    // An identical repost reuses the row and re-queues it with a fresh sighting time.
+    const saved = await this.prisma.message.upsert({
+      where: { messageKey },
+      create: {
+        messageKey,
+        rawText: text,
+        groupName: group.groupName,
+        sender,
+        receivedAt: now,
+      },
+      update: { receivedAt: now, processedAt: null, processAttempts: 0, processError: null },
+      select: { id: true },
+    }).catch((err) => {
+      this.logger.error(`Message save failed: ${err.message}`);
+      return null;
+    });
+    if (!saved) return;
+
+    if (!this.enqueue(saved.id)) {
+      this.logger.warn(`Queue full — message ${saved.id} left for the sweeper`);
+    }
+  }
+
+  // ─── Processing ────────────────────────────────────────────────────────────
+
+  private enqueue(messageId: string): boolean {
+    if (this.inFlight.has(messageId)) return true;
+    this.inFlight.add(messageId);
+    const accepted = this.queue.add(async () => {
+      try {
+        await this.processMessage(messageId);
+      } finally {
+        this.inFlight.delete(messageId);
+      }
+    });
+    if (!accepted) this.inFlight.delete(messageId);
+    return accepted;
+  }
+
+  private async processMessage(messageId: string): Promise<void> {
+    const msg = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: { id: true, rawText: true, messageKey: true, sender: true, receivedAt: true, processedAt: true },
+    });
+    if (!msg || msg.processedAt) return;
+
+    try {
+      const groupJid = msg.messageKey.split(':')[0];
+
+      const hash = sha256(msg.rawText);
+      let aiResult: any;
+
+      const cached = await this.prisma.globalMessageCache.findUnique({ where: { hash }, select: { aiResult: true } });
+      if (cached) {
+        aiResult = cached.aiResult;
+      } else {
+        const classified = this.preClassifier.classify(msg.rawText);
+        if (classified.skip) return this.markProcessed(msg.id, msg.receivedAt, `SKIPPED:${classified.skipReason}`);
+
+        const outcome = await this.aiParser.parseMessage(msg.rawText);
+        if (!outcome.success) {
+          if (outcome.reason === 'empty_input') return this.markProcessed(msg.id, msg.receivedAt, 'EMPTY');
+          throw new Error(`AI_${outcome.reason}`); // retryable: timeout, gemini_error, parse/shape errors
+        }
+        aiResult = outcome.data;
+        await this.prisma.globalMessageCache.upsert({
+          where:  { hash },
+          create: { hash, aiResult: aiResult as any },
+          update: {},
+        });
       }
 
-        await this.updateLastSeenForWorkspaces(workspaceIds, messageId);
-
-      return;
+      const sender = msg.sender ?? null;
+      await this.catalog.ingestMessage({ messageId: msg.id, groupJid, aiResult, sender, seenAt: msg.receivedAt });
+      await this.markProcessed(msg.id, msg.receivedAt, null);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      await this.prisma.message
+        .update({
+          where: { id: msg.id },
+          data: { processAttempts: { increment: 1 }, processError: message.slice(0, 500) },
+        })
+        .catch(() => {});
+      this.logger.warn(`processMessage failed ${msg.id}: ${message}`);
     }
-
-    // 4. L1 — noise filter via PreClassifier
-    const classified = this.preClassifier.classify(text);
-    if (classified.skip) return;
-
-    // 5. L4 — Gemini full parse (L3 HIGH disabled per existing design)
-    const outcome = await this.aiParser.parseMessage(text);
-    if (!outcome.success) return;
-
-    // 6. Cache globally
-    await this.prisma.globalMessageCache.upsert({
-      where:  { hash },
-      create: { hash, aiResult: outcome.data as any },
-      update: { hitCount: { increment: 1 } },
-    });
-
-     // 7. Fan-out to all subscribed workspaces
-    for (const wsId of workspaceIds) {
-      await this.properties
-        .createFromAi(wsId, messageId, outcome.data, sender)
-        .catch((err) =>
-          this.logger.error(`createFromAi ws=${wsId}: ${err.message}`),
-        );
-    }
-
-    // 8. Update lastSeenAt for all workspace listings that match this message
-    await this.updateLastSeenForWorkspaces(workspaceIds, messageId);
-
   }
 
-  private async updateLastSeenAt(canonicalPropertyId: string, workspaceIds: string[]) {
-    await this.prisma.workspaceListing.updateMany({
+  /**
+   * Marks done only if no repost arrived mid-processing (receivedAt unchanged).
+   * If one did, the row stays unprocessed and the sweeper handles the newer sighting.
+   */
+  private async markProcessed(id: string, receivedAt: Date, note: string | null) {
+    await this.prisma.message.updateMany({
+      where: { id, receivedAt },
+      data: { processedAt: new Date(), processError: note },
+    });
+  }
+
+  /** Worker only: retry unprocessed messages with exponential backoff. */
+  @Cron(CronExpression.EVERY_MINUTE)
+  async sweepUnprocessed() {
+    if (!isWorker()) return;
+    const now = Date.now();
+    const pending = await this.prisma.message.findMany({
       where: {
-        canonicalPropertyId,
-        workspaceId: { in: workspaceIds },
+        processedAt: null,
+        processAttempts: { lt: MAX_ATTEMPTS },
+        receivedAt: { gte: new Date(now - RETRY_WINDOW_MS), lte: new Date(now - SWEEP_GRACE_MS) },
+        messageKey: { contains: '@g.us:' },
+        NOT: { messageKey: { contains: ':backfill:' } },
       },
-      data: { lastSeenAt: new Date() },
+      orderBy: { receivedAt: 'asc' },
+      take: 300,
+      select: { id: true, receivedAt: true, processAttempts: true },
     });
+
+    let queued = 0;
+    for (const m of pending) {
+      if (now - m.receivedAt.getTime() < SWEEP_GRACE_MS * Math.pow(3, m.processAttempts)) continue;
+      if (this.enqueue(m.id)) queued++;
+    }
+    if (queued > 0) this.logger.log(`Sweeper re-queued ${queued} message(s)`);
   }
 
-    private async updateLastSeenForWorkspaces(workspaceIds: string[], messageId: string) {
-    if (!messageId) return;
-    await this.prisma.workspaceListing.updateMany({
-      where: { messageId, workspaceId: { in: workspaceIds } },
-      data:  { lastSeenAt: new Date() },
-    });
-  }
-  
+
 
   // ─── Group Sync ────────────────────────────────────────────────────────────
 
   private async syncGroups(phoneId: string, sock: WASocket, attempt = 1) {
     const meta = this.sessions.get(phoneId);
     if (!meta) return;
-    if (meta.syncDone) return; // already synced this session
-    meta.syncDone = true;      // mark before await to prevent concurrent calls
+    if (meta.syncDone) return;
+    meta.syncDone = true;
     try {
-
       const groups = await sock.groupFetchAllParticipating();
-      for (const [jid, meta] of Object.entries(groups)) {
+      for (const [jid, g] of Object.entries(groups)) {
         await this.prisma.ingestionGroup.upsert({
           where: { groupJid_ingestionPhoneId: { groupJid: jid, ingestionPhoneId: phoneId } },
-          create: { 
-            groupJid: jid, 
-            groupName: meta.subject, 
+          create: {
+            groupJid: jid,
+            groupName: g.subject,
             ingestionPhoneId: phoneId,
-            claimExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000), // 24h grace
+            claimExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
           },
-          update: { groupName: meta.subject }, // don't reset claimExpiresAt on update
+          update: { groupName: g.subject },
         });
       }
       this.logger.log(`syncGroups: synced ${Object.keys(groups).length} groups for ${phoneId}`);
@@ -466,13 +488,10 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-
   async syncGroupsForPhone(phoneId: string) {
     const meta = this.sessions.get(phoneId);
-    if (!meta || meta.status !== 'CONNECTED') {
-      throw new Error('Phone not connected');
-    }
-    meta.syncDone = false; // reset guard so syncGroups runs again
+    if (!meta || meta.status !== 'CONNECTED') throw new Error('Phone not connected');
+    meta.syncDone = false;
     await this.syncGroups(phoneId, meta.socket);
   }
 
@@ -490,10 +509,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
 
   async removePhone(phoneId: string) {
     await this.stopSession(phoneId);
-    await this.prisma.ingestionPhone.update({
-      where: { id: phoneId },
-      data: { active: false },
-    });
+    await this.prisma.ingestionPhone.update({ where: { id: phoneId }, data: { active: false } });
   }
 
   getPhoneStatus(phoneId: string): SessionStatus {
@@ -505,10 +521,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
       where: { active: true },
       orderBy: { createdAt: 'asc' },
     });
-    return phones.map((p) => ({
-      ...p,
-      status: this.getPhoneStatus(p.id),
-    }));
+    return phones.map((p) => ({ ...p, status: this.getPhoneStatus(p.id) }));
   }
 
   async getQr(phoneId: string) {
@@ -520,7 +533,6 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
   }
 
   async listPhoneGroups(phoneId: string) {
-    // Returns live groups from Baileys (what WA number is actually in)
     const meta = this.sessions.get(phoneId);
     if (!meta || meta.status !== 'CONNECTED') return [];
     const groups = await meta.socket.groupFetchAllParticipating();
@@ -554,7 +566,6 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
     return this.prisma.ingestionGroup.delete({ where: { id: groupId } });
   }
 
-
   // ─── Workspace API Methods ─────────────────────────────────────────────────
 
   async getAvailableGroups(workspaceId: string) {
@@ -562,7 +573,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
       where: { workspaceId, active: true },
       select: { groupId: true },
     });
-    const subscribedIds = subscribed.map(s => s.groupId);
+    const subscribedIds = subscribed.map((s) => s.groupId);
     const now = new Date();
 
     const groups = await this.prisma.ingestionGroup.findMany({
@@ -580,22 +591,21 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
       orderBy: { subscriptions: { _count: 'desc' } },
     });
 
-    // Last message per group name
     const lastMessages = await this.prisma.message.findMany({
-      where: { groupName: { in: groups.map(g => g.groupName) } },
+      where: { groupName: { in: groups.map((g) => g.groupName) } },
       orderBy: { receivedAt: 'desc' },
       distinct: ['groupName'],
       select: { groupName: true, receivedAt: true },
     });
-    const lastMsgMap = Object.fromEntries(lastMessages.map(m => [m.groupName, m.receivedAt]));
+    const lastMsgMap = Object.fromEntries(lastMessages.map((m) => [m.groupName, m.receivedAt]));
 
-    return groups.map(g => ({
-      id:           g.id,
-      groupName:    g.groupName,
-      groupJid:     g.groupJid,
-      phone:        g.phone,
+    return groups.map((g) => ({
+      id:            g.id,
+      groupName:     g.groupName,
+      groupJid:      g.groupJid,
+      phone:         g.phone,
       lastListingAt: lastMsgMap[g.groupName] ?? null,
-      _count:       { subscriptions: g._count.subscriptions },
+      _count:        { subscriptions: g._count.subscriptions },
     }));
   }
 
@@ -606,42 +616,31 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
       orderBy: { createdAt: 'desc' },
     });
 
-    // Enrich with property count and last listing time per group
-    const enriched = await Promise.all(subs.map(async (sub) => {
-      const listings = await this.prisma.workspaceListing.aggregate({
-        where: {
-          workspaceId,
-          message: { groupName: sub.group.groupName },
-        },
-        _count: { id: true },
+    return Promise.all(subs.map(async (sub) => {
+      const listings = await this.prisma.listingSource.aggregate({
+        where: { groupId: sub.groupId },
+        _count: { listingId: true },
         _max:   { lastSeenAt: true },
       });
-
       return {
         ...sub,
-        propertyCount:   listings._count.id,
-        lastListingAt:   listings._max.lastSeenAt ?? null,
+        propertyCount: listings._count.listingId,
+        lastListingAt: listings._max.lastSeenAt ?? null,
       };
     }));
-
-    return enriched;
   }
 
   async subscribe(workspaceId: string, groupId: string) {
-      const sub = await this.prisma.groupSubscription.upsert({
-        where: { groupId_workspaceId: { groupId, workspaceId } },
-        create: { groupId, workspaceId, active: true },
-        update: { active: true },
-      });
-      // Fire backfill in background — don't block the response
-      this.backfillWorkspace(workspaceId).catch(err =>
-        this.logger.error(`Backfill failed for ${workspaceId}: ${err.message}`)
-      );
-      return sub;
-    }
+    const sub = await this.prisma.groupSubscription.upsert({
+      where: { groupId_workspaceId: { groupId, workspaceId } },
+      create: { groupId, workspaceId, active: true },
+      update: { active: true },
+    });
+
+    return sub;
+  }
 
   async unsubscribe(subscriptionId: string, workspaceId: string) {
-    // Guard: ensure it belongs to this workspace
     return this.prisma.groupSubscription.updateMany({
       where: { id: subscriptionId, workspaceId },
       data: { active: false },
