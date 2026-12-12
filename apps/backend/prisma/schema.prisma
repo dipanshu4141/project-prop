@@ -911,8 +911,10 @@ model Message {
   groupName  String
   messageKey String    @unique
   rawText    String
-  sender     String?
-  receivedAt DateTime  @default(now())
+  sender      String?
+  senderPhone String?   // 10 digits; null for @lid senders
+  senderName  String?   // WhatsApp profile name (pushName)
+  receivedAt  DateTime  @default(now())
 
   workspaceId String?
   workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
@@ -1371,11 +1373,11 @@ model Listing {
   tenantRestrictions String[]     @default([])
   brokerType         BrokerType?
 
-  agentName       String?
-  firmName        String?
-  contacts        String[] @default([])
-  senderContact   String?
-  rawContactBlock String?
+  firmName      String?
+  contacts      String[] @default([])  // 10-digit numbers in post order — identity + search
+  senderContact String?
+  contactPost   Json     @default("[]") // [{phone,name,strength}] parsed from the post (raw evidence)
+  contactPeople Json     @default("[]") // [{name,phones,role,firm}] what screens show — re-labelled automatically
 
   chainPolicy  ChainPolicy        @default(UNKNOWN)
   confidence   Float              @default(0)
@@ -1400,6 +1402,7 @@ model Listing {
   @@index([ownerWorkspaceId, lastSeenAt])
   @@index([transactionType, propertyCategory, availability, lastSeenAt])
   @@index([canonicalPropertyId])
+  @@index([contacts], type: Gin)
 }
 
 model ListingSource {
@@ -1478,6 +1481,8 @@ model Requirement {
   constraints   String[]     @default([])
   clientProfile String?
   phones        String[]     @default([])
+  contactPost   Json         @default("[]")
+  contactPeople Json         @default("[]")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1489,6 +1494,7 @@ model Requirement {
   @@index([visibility, status, city, lastSeenAt])
   @@index([ownerWorkspaceId, status])
   @@index([status, transactionType, propertyType])
+  @@index([phones], type: Gin)
 }
 
 model RequirementSource {
@@ -1571,4 +1577,53 @@ model ExcludedPoster {
   phone     String   @id   // last 10 digits
   reason    String?
   createdAt DateTime @default(now())
+}
+
+// ============================================================
+// CONTACT DIRECTORY — one row per phone number (the identity).
+// Names/firms are evidence-weighted votes, never entities, so
+// splitting or renaming never needs a data migration.
+// Fed by PUBLIC messages only.
+// ============================================================
+
+enum ContactEvidenceKind {
+  NAME
+  FIRM
+}
+
+model Contact {
+  phone         String    @id          // last 10 digits
+  displayName   String?                // resolved (or admin-locked) name; null = unknown / shared line
+  firmName      String?
+  sharedLine    Boolean   @default(false) // office number used by several people
+  confidence    Float     @default(0)
+  nameLocked    Boolean   @default(false) // set by admin — automatic resolution won't change it
+  firmLocked    Boolean   @default(false)
+  mentions      Int       @default(0)     // distinct public messages with this number
+  lastMessageId String?
+  firstSeenAt   DateTime  @default(now())
+  lastSeenAt    DateTime  @default(now())
+  propagateAt   DateTime?                 // set when the name changed → rows get re-labelled
+  updatedAt     DateTime  @updatedAt
+
+  evidence      ContactEvidence[]
+
+  @@index([lastSeenAt])
+  @@index([mentions])
+  @@index([propagateAt])
+}
+
+model ContactEvidence {
+  phone         String
+  contact       Contact             @relation(fields: [phone], references: [phone], onDelete: Cascade)
+  kind          ContactEvidenceKind
+  key           String              // normalised name / FIRM
+  value         String              // latest spelling seen
+  weight        Float               @default(0)
+  posts         Int                 @default(0)
+  lastMessageId String?
+  firstSeenAt   DateTime            @default(now())
+  lastSeenAt    DateTime            @default(now())
+
+  @@id([phone, kind, key])
 }

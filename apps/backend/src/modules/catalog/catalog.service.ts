@@ -1,12 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { LocalityService, localityKey as toLocalityKey } from '../requirements/locality.service';
 import { AiRequirement } from '../../ai/property-parser/ai-parser/ai-parser.service';
 import { PropertiesService } from '../properties/properties.service';
 import { CatalogMatchService } from './catalog-match.service';
+import { ContactDirectoryService, MessageContacts, contactColumns } from '../contacts/contact-directory.service';
+import { last10 } from '../contacts/contact-parser';
 
-const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
-const ARCHIVE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+const STALE_AFTER_MS = 7 * DAY;
+const ARCHIVE_AFTER_MS = 30 * DAY;
+const RECENT_FOR_ALERTS_MS = 2 * 60 * 60 * 1000;
+const RESCORE_REPOST_AFTER_MS = DAY; // a plain repost only rescores once a day (freshness bucket)
 const GROUP_CACHE_MS = 60_000;
 const EXCLUDED_CACHE_MS = 5 * 60_000;
 
@@ -14,33 +20,26 @@ type Target =
   | { kind: 'PUBLIC'; groupIds: string[] }
   | { kind: 'PRIVATE'; ownerWorkspaceId: string; groupIds: string[] }
   | { kind: 'SKIP'; reason: string };
-
 type WriteTarget = Exclude<Target, { kind: 'SKIP' }>;
 
 export type CatalogInput = {
   messageId: string;
+  text: string;                    // raw message — contacts are parsed from this, not from the AI
   aiResult: any;
-  sender: string | null;
   seenAt: Date;
-  groupJid?: string;          // group messages
-  ownerWorkspaceId?: string;  // manual entries — always private to this workspace
+  senderPhone?: string | null;     // 10 digits when known (not for LID senders)
+  senderName?: string | null;      // WhatsApp profile name
+  groupJid?: string;               // group messages
+  ownerWorkspaceId?: string;       // manual entries — always private to this workspace
 };
-
-function last10(p: string | null | undefined): string | null {
-  const d = String(p ?? '').replace(/\D/g, '').slice(-10);
-  return d.length === 10 ? d : null;
-}
 
 function parseLoosePossessionDate(raw: string | null | undefined): Date | null {
   if (!raw) return null;
-  const parsed = new Date(raw);
-  return isNaN(parsed.getTime()) ? null : parsed;
+  const d = new Date(raw);
+  return isNaN(d.getTime()) ? null : d;
 }
 
-/**
- * Global catalog writer — one row per real listing/requirement, never per workspace.
- * Phase 2: runs alongside the legacy per-workspace writes and must never throw.
- */
+/** One row per real listing/requirement; workspaces only interact. Must never throw. */
 @Injectable()
 export class CatalogService {
   private readonly logger = new Logger(CatalogService.name);
@@ -52,6 +51,7 @@ export class CatalogService {
     private readonly locality: LocalityService,
     private readonly properties: PropertiesService,
     private readonly matcher: CatalogMatchService,
+    private readonly contacts: ContactDirectoryService,
   ) {}
 
   async ingestMessage(input: CatalogInput): Promise<void> {
@@ -61,18 +61,35 @@ export class CatalogService {
         : input.groupJid
           ? await this.resolveGroup(input.groupJid)
           : { kind: 'SKIP', reason: 'NO_SOURCE' };
-
       if (target.kind === 'SKIP') return;
-      if (target.kind === 'PUBLIC' && (await this.isExcluded(input))) return;
 
-      await this.writeRequirements(input, target);
-      await this.writeListings(input, target);
+      // Contacts parsed once per message and shared by every item in it.
+      const parsed = this.contacts.parseMessage({
+        text: input.text,
+        senderPhone: input.senderPhone,
+        senderName: input.senderName,
+        firmHint: input.aiResult?.contactBlock?.firmName ?? null,
+      });
+      if (target.kind === 'PUBLIC') {
+        if (await this.isExcluded(parsed, input)) return;
+        // Every public message teaches the directory, even ones with no listing in them.
+        await this.contacts.observeMessage(parsed, { messageId: input.messageId, seenAt: input.seenAt, senderName: input.senderName });
+      }
+
+      const hasItems =
+        (Array.isArray(input.aiResult?.properties) && input.aiResult.properties.length > 0) ||
+        (Array.isArray(input.aiResult?.requirements) && input.aiResult.requirements.length > 0);
+      if (!hasItems) return;
+
+      const mc = await this.contacts.withPeople(parsed);
+      await this.writeListings(input, target, mc);
+      await this.writeRequirements(input, target, mc);
     } catch (err: any) {
       this.logger.error(`Catalog write failed for message ${input.messageId}: ${err?.message}`);
     }
   }
 
-  /** Call after a group's privacy/owner changes (e.g. admin "make private"). */
+  /** Call after a group's privacy/owner changes. */
   invalidateGroup(groupJid: string) {
     this.groupCache.delete(groupJid);
   }
@@ -97,70 +114,139 @@ export class CatalogService {
         const owner = priv.find((g) => g.workspaceId)?.workspaceId;
         target = owner
           ? { kind: 'PRIVATE', ownerWorkspaceId: owner, groupIds: priv.map((g) => g.id) }
-          : { kind: 'SKIP', reason: 'UNLINKED_PRIVATE' }; // stored, shown to nobody until linked
+          : { kind: 'SKIP', reason: 'UNLINKED_PRIVATE' };
       } else {
         target = { kind: 'PUBLIC', groupIds: groups.map((g) => g.id) };
       }
     }
-
     this.groupCache.set(groupJid, { target, at: Date.now() });
     return target;
   }
 
-  private async isExcluded(input: CatalogInput): Promise<boolean> {
+  private async isExcluded(mc: MessageContacts, input: CatalogInput): Promise<boolean> {
     if (!this.excludedCache || Date.now() - this.excludedCache.at > EXCLUDED_CACHE_MS) {
       const rows = await this.prisma.excludedPoster.findMany({ select: { phone: true } });
       this.excludedCache = { phones: new Set(rows.map((r) => r.phone)), at: Date.now() };
     }
     const excluded = this.excludedCache.phones;
     if (excluded.size === 0) return false;
-
-    const r = input.aiResult ?? {};
-    const phones: (string | null | undefined)[] = [
-      input.sender,
-      ...((r.properties ?? []) as any[]).flatMap((p) => p?.contacts ?? p?.phones ?? []),
-      ...((r.requirements ?? []) as any[]).flatMap((q) => q?.phones ?? []),
-    ];
-    return phones.some((p) => {
+    const reqPhones = ((input.aiResult?.requirements ?? []) as any[]).flatMap((q) => q?.phones ?? []);
+    return [...mc.phones, mc.senderPhone, ...reqPhones].some((p) => {
       const d = last10(p);
       return d !== null && excluded.has(d);
     });
   }
 
+  /* ── listings ────────────────────────────────────────────── */
+
+  private async writeListings(input: CatalogInput, target: WriteTarget, mc: MessageContacts) {
+    const items = await this.properties.resolveCatalogItems(input.aiResult, mc.phones, input.seenAt);
+    const recent = Date.now() - input.seenAt.getTime() < RECENT_FOR_ALERTS_MS;
+
+    for (const { canonicalPropertyId, fields } of items) {
+      try {
+        const dedupeKey = target.kind === 'PUBLIC'
+          ? `pub:${canonicalPropertyId}`
+          : `prv:${target.ownerWorkspaceId}:${canonicalPropertyId}`;
+        const data = { ...fields, ...contactColumns(mc) };
+
+        const existing = await this.prisma.listing.findUnique({
+          where: { dedupeKey },
+          select: {
+            id: true, lastSeenAt: true, price: true, bhk: true, area: true, areaSqft: true,
+            furnishing: true, transactionType: true, propertyCategory: true,
+          },
+        });
+
+        let listingId: string;
+        let rescore = false;
+
+        if (!existing) {
+          const created = await this.prisma.listing
+            .create({
+              data: {
+                ...(data as any),
+                visibility: target.kind,
+                ownerWorkspaceId: target.kind === 'PRIVATE' ? target.ownerWorkspaceId : null,
+                dedupeKey,
+                canonicalPropertyId,
+                firstSeenAt: input.seenAt,
+                lastSeenAt: input.seenAt,
+              },
+              select: { id: true },
+            })
+            .catch(async (e: any) => {
+              // Same listing arriving from two groups at once
+              if (e?.code === 'P2002') return this.prisma.listing.findUnique({ where: { dedupeKey }, select: { id: true } });
+              throw e;
+            });
+          if (!created) continue;
+          listingId = created.id;
+          rescore = true;
+        } else {
+          listingId = existing.id;
+          if (input.seenAt.getTime() > existing.lastSeenAt.getTime()) {
+            // Newest post wins: its fields AND its contact block replace the old ones.
+            await this.prisma.listing.update({ where: { id: existing.id }, data: { ...(data as any), lastSeenAt: input.seenAt } });
+            rescore =
+              matchFieldsChanged(existing, fields) ||
+              input.seenAt.getTime() - existing.lastSeenAt.getTime() > RESCORE_REPOST_AFTER_MS;
+          }
+        }
+
+        await this.touchListingSources(listingId, target.groupIds, input.messageId, input.seenAt);
+
+        if (rescore) {
+          await this.matcher
+            .scoreListing(listingId, { notify: recent })
+            .catch((err) => this.logger.error(`Scoring failed for listing ${listingId}: ${err.message}`));
+        }
+      } catch (err: any) {
+        this.logger.error(`Catalog listing write failed (message ${input.messageId}): ${err?.message}`);
+      }
+    }
+  }
+
+  private async touchListingSources(listingId: string, groupIds: string[], messageId: string, seenAt: Date) {
+    if (groupIds.length === 0) return;
+    await this.prisma.listingSource.createMany({
+      data: groupIds.map((groupId) => ({ listingId, groupId, messageId, firstSeenAt: seenAt, lastSeenAt: seenAt })),
+      skipDuplicates: true,
+    });
+    await this.prisma.listingSource.updateMany({
+      where: { listingId, groupId: { in: groupIds }, lastSeenAt: { lt: seenAt } },
+      data: { lastSeenAt: seenAt, messageId },
+    });
+  }
+
   /* ── requirements ────────────────────────────────────────── */
 
-  private async writeRequirements(input: CatalogInput, target: WriteTarget) {
+  private async writeRequirements(input: CatalogInput, target: WriteTarget, mc: MessageContacts) {
     const items = input.aiResult?.requirements;
     if (!Array.isArray(items) || items.length === 0) return;
 
     const chainPolicy = input.aiResult?.chainPolicy || 'UNKNOWN';
     const idx = await this.locality.index();
+    const recent = Date.now() - input.seenAt.getTime() < RECENT_FOR_ALERTS_MS;
 
     for (const item of items as AiRequirement[]) {
       try {
-        // ⚠ Fingerprint must stay identical to RequirementsService.upsertRequirement until phase 4.
-        const rawPhone = item.phones?.[0] || input.sender || '';
-        const phoneDigits = rawPhone.replace(/\D/g, '').slice(-10);
-        const phone = phoneDigits.length === 10 ? phoneDigits : (rawPhone || input.messageId);
+        // Identity of the poster: first number in the text, then the AI's, then the sender.
+        const aiPhones = (item.phones ?? []).map((p) => last10(p)).filter((p): p is string => !!p);
+        const phones = mc.phones.length ? mc.phones : aiPhones;
+        const phone = phones[0] ?? mc.senderPhone ?? input.messageId;
 
         const bhkRef = item.bhkMax ?? item.bhkMin;
         const bhkBucket = bhkRef != null ? String(Math.round(bhkRef * 2) / 2) : '';
-
         const budgetRef = item.budgetMax ?? item.budgetMin;
-        const budgetBucket = budgetRef != null && budgetRef > 0
-          ? String(Math.round(Math.log(budgetRef) / Math.log(1.1)))
-          : '';
-
+        const budgetBucket = budgetRef != null && budgetRef > 0 ? String(Math.round(Math.log(budgetRef) / Math.log(1.1))) : '';
         const localities = await this.locality.normalizeList(item.localities || []);
         const localityKey = [...new Set(localities.map((l) => toLocalityKey(l, idx)))].sort().join('+') || 'ANY';
 
         const fingerprint = [phone, item.transactionType.toLowerCase(), bhkBucket, localityKey, budgetBucket]
           .join('|')
           .replace(/\s+/g, '-');
-
-        const dedupeKey = target.kind === 'PUBLIC'
-          ? `pub:${fingerprint}`
-          : `prv:${target.ownerWorkspaceId}:${fingerprint}`;
+        const dedupeKey = target.kind === 'PUBLIC' ? `pub:${fingerprint}` : `prv:${target.ownerWorkspaceId}:${fingerprint}`;
 
         const fields = {
           chainPolicy: chainPolicy as any,
@@ -181,17 +267,17 @@ export class CatalogService {
           urgency: item.urgency as any,
           constraints: item.constraints || [],
           clientProfile: item.clientProfile || null,
-          phones: item.phones || [],
+          phones,
+          contactPost: mc.post as unknown as Prisma.InputJsonValue,
+          contactPeople: mc.people as unknown as Prisma.InputJsonValue,
         };
 
         const ageMs = Date.now() - input.seenAt.getTime();
-        const existing = await this.prisma.requirement.findUnique({
-          where: { dedupeKey },
-          select: { id: true, lastSeenAt: true },
-        });
+        const existing = await this.prisma.requirement.findUnique({ where: { dedupeKey }, select: { id: true, lastSeenAt: true } });
 
         let requirementId: string;
-        let changed = false;
+        let rescore = false;
+
         if (!existing) {
           if (ageMs > ARCHIVE_AFTER_MS) continue;
           const created = await this.prisma.requirement
@@ -210,13 +296,12 @@ export class CatalogService {
               select: { id: true },
             })
             .catch(async (e: any) => {
-              // Same requirement arriving from two groups at once
               if (e?.code === 'P2002') return this.prisma.requirement.findUnique({ where: { dedupeKey }, select: { id: true } });
               throw e;
             });
           if (!created) continue;
           requirementId = created.id;
-          changed = true;
+          rescore = true;
         } else {
           requirementId = existing.id;
           if (input.seenAt.getTime() > existing.lastSeenAt.getTime()) {
@@ -224,107 +309,21 @@ export class CatalogService {
               where: { id: existing.id },
               data: { ...fields, lastSeenAt: input.seenAt, status: 'ACTIVE', postCount: { increment: 1 } } as any,
             });
-            changed = true;
+            rescore = input.seenAt.getTime() - existing.lastSeenAt.getTime() > RESCORE_REPOST_AFTER_MS;
           }
         }
 
         await this.touchRequirementSources(requirementId, target.groupIds, input.messageId, input.seenAt);
 
-        if (changed) {
-          const recent = Date.now() - input.seenAt.getTime() < 2 * 60 * 60 * 1000;
-          await this.matcher.scoreRequirement(requirementId, { notify: recent })
-            .catch((err) => this.logger.error(`Catalog scoring failed for requirement ${requirementId}: ${err.message}`));
+        if (rescore) {
+          await this.matcher
+            .scoreRequirement(requirementId, { notify: recent })
+            .catch((err) => this.logger.error(`Scoring failed for requirement ${requirementId}: ${err.message}`));
         }
-
-
       } catch (err: any) {
         this.logger.error(`Catalog requirement write failed (message ${input.messageId}): ${err?.message}`);
       }
     }
-  }
-
-  /* ── listings ────────────────────────────────────────────── */
-
-  private hiddenCache: { names: string[]; at: number } | null = null;
-
-  private async writeListings(input: CatalogInput, target: WriteTarget) {
-    const props = input.aiResult?.properties;
-    if (!Array.isArray(props) || props.length === 0) return;
-
-    const items = await this.properties.resolveCatalogItems(input.aiResult, input.sender, input.seenAt);
-
-
-    for (const { canonicalPropertyId, fields } of items) {
-      try {
-        const dedupeKey = target.kind === 'PUBLIC'
-          ? `pub:${canonicalPropertyId}`
-          : `prv:${target.ownerWorkspaceId}:${canonicalPropertyId}`;
-
-        const existing = await this.prisma.listing.findUnique({
-          where: { dedupeKey },
-          select: { id: true, lastSeenAt: true },
-        });
-
-        let listingId: string;
-        let changed = false;
-        if (!existing) {
-          const created = await this.prisma.listing
-            .create({
-              data: {
-                ...fields,
-                visibility: target.kind,
-                ownerWorkspaceId: target.kind === 'PRIVATE' ? target.ownerWorkspaceId : null,
-                dedupeKey,
-                canonicalPropertyId,
-                firstSeenAt: input.seenAt,
-                lastSeenAt: input.seenAt,
-              } as any,
-              select: { id: true },
-            })
-            .catch(async (e: any) => {
-              if (e?.code === 'P2002') return this.prisma.listing.findUnique({ where: { dedupeKey }, select: { id: true } });
-              throw e;
-            });
-          if (!created) continue;
-          listingId = created.id;
-          changed = true;
-        } else {
-          listingId = existing.id;
-          // A newer sighting refreshes the post's details (price, contacts, urgency…).
-          if (input.seenAt.getTime() > existing.lastSeenAt.getTime()) {
-            await this.prisma.listing.update({
-              where: { id: existing.id },
-              data: { ...fields, lastSeenAt: input.seenAt } as any,
-            });
-            changed = true;
-          }
-        }
-
-        await this.touchListingSources(listingId, target.groupIds, input.messageId, input.seenAt);
-
-        if (changed) {
-          const recent = Date.now() - input.seenAt.getTime() < 2 * 60 * 60 * 1000;
-          await this.matcher.scoreListing(listingId, { notify: recent })
-            .catch((err) => this.logger.error(`Catalog scoring failed for listing ${listingId}: ${err.message}`));
-        }
-
-
-      } catch (err: any) {
-        this.logger.error(`Catalog listing write failed (message ${input.messageId}): ${err?.message}`);
-      }
-    }
-  }
-
-  private async touchListingSources(listingId: string, groupIds: string[], messageId: string, seenAt: Date) {
-    if (groupIds.length === 0) return;
-    await this.prisma.listingSource.createMany({
-      data: groupIds.map((groupId) => ({ listingId, groupId, messageId, firstSeenAt: seenAt, lastSeenAt: seenAt })),
-      skipDuplicates: true,
-    });
-    await this.prisma.listingSource.updateMany({
-      where: { listingId, groupId: { in: groupIds }, lastSeenAt: { lt: seenAt } },
-      data: { lastSeenAt: seenAt, messageId },
-    });
   }
 
   private async touchRequirementSources(requirementId: string, groupIds: string[], messageId: string, seenAt: Date) {
@@ -338,4 +337,10 @@ export class CatalogService {
       data: { lastSeenAt: seenAt, messageId },
     });
   }
+}
+
+/** Only these fields change who a listing matches. */
+function matchFieldsChanged(old: Record<string, any>, next: Record<string, any>): boolean {
+  const keys = ['price', 'bhk', 'area', 'areaSqft', 'furnishing', 'transactionType', 'propertyCategory'];
+  return keys.some((k) => String(old[k] ?? '') !== String(next[k] ?? ''));
 }

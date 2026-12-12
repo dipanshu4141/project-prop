@@ -263,7 +263,7 @@ export class ClientsService {
     });
 
     await this.createEvent(updated.clientId, 'STATUS_CHANGED', {
-      listingId: updated.catalogListingId ?? updated.listingId,
+      listingId: updated.catalogListingId,
       status,
     });
     return updated;
@@ -294,7 +294,7 @@ export class ClientsService {
     });
 
     await this.createEvent(updated.clientId, 'FOLLOW_UP_SET', {
-      listingId: updated.catalogListingId ?? updated.listingId,
+      listingId: updated.catalogListingId,
       followUpAt: date,
     });
     return updated;
@@ -391,7 +391,7 @@ export class ClientsService {
       data: { status: LeadStage.CONTACTED, lastContactedAt: now, followUpAt, lastActionAt: now },
     });
 
-    await this.createEvent(updated.clientId, 'WHATSAPP_SENT', { listingId: updated.catalogListingId ?? updated.listingId });
+    await this.createEvent(updated.clientId, 'WHATSAPP_SENT', { listingId: updated.catalogListingId });
     return updated;
   }
 

@@ -102,9 +102,9 @@ async function main() {
     const secs = (Date.now() - t0) / 1000;
     const failed = await prisma.message.count({ where: { id: { in: msgIds }, processedAt: null } });
     const [listings, reqs, cands] = await Promise.all([
-      prisma.workspaceListing.count({ where: { workspaceId: { in: workspaceIds } } }),
-      prisma.canonicalRequirement.count({ where: { workspaceId: { in: workspaceIds } } }),
-      prisma.matchCandidate.count({ where: { workspaceId: { in: workspaceIds } } }),
+      prisma.listingSource.count({ where: { groupId: groupId! } }),
+      prisma.requirementSource.count({ where: { groupId: groupId! } }),
+      prisma.match.count({ where: { createdAt: { gte: startedAt } } }),
     ]);
     const perMin = (done / secs) * 60;
 
@@ -120,10 +120,19 @@ async function main() {
       // Cascades listings, requirements, candidates, agents and the test messages
       await prisma.workspace.deleteMany({ where: { id: { in: workspaceIds } } });
     }
-    if (groupId) await prisma.ingestionGroup.delete({ where: { id: groupId } }).catch(() => {});
+    if (groupId) {
+      // Catalog rows that exist only because of the test group
+      await prisma.listing.deleteMany({
+        where: { createdAt: { gte: startedAt }, AND: [{ sources: { some: { groupId } } }, { sources: { every: { groupId } } }] },
+      }).catch(() => {});
+      await prisma.requirement.deleteMany({
+        where: { createdAt: { gte: startedAt }, AND: [{ sources: { some: { groupId } } }, { sources: { every: { groupId } } }] },
+      }).catch(() => {});
+      await prisma.ingestionGroup.delete({ where: { id: groupId } }).catch(() => {});
+    }
     if (phoneId) await prisma.ingestionPhone.delete({ where: { id: phoneId } }).catch(() => {});
     await prisma.canonicalProperty
-      .deleteMany({ where: { createdAt: { gte: startedAt }, listings: { none: {} } } })
+      .deleteMany({ where: { createdAt: { gte: startedAt }, globalListings: { none: {} }, deals: { none: {} } } })
       .catch(() => {});
     await app.close();
   }

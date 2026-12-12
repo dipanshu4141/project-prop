@@ -22,6 +22,7 @@ import { AiParserService } from '../../ai/property-parser/ai-parser/ai-parser.se
 import { PreClassifierService } from '../messages/pre-classifier.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { isWorker } from '../../common/runtime';
+import { last10, phoneFromJid } from '../contacts/contact-parser';
 import { ConcurrencyQueue } from '../../common/concurrency-queue';
 
 type SessionStatus = 'CONNECTED' | 'DISCONNECTED' | 'QR_PENDING' | 'CONNECTING';
@@ -223,7 +224,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
     if (cached) {
 
       await this.catalog.ingestMessage({
-        messageId, aiResult: cached.aiResult as any, sender: sender ?? null, seenAt: new Date(), ownerWorkspaceId: workspaceId,
+        messageId, text, aiResult: cached.aiResult as any, senderPhone: last10(sender), seenAt: new Date(), ownerWorkspaceId: workspaceId,
       });
       return;
     }
@@ -241,7 +242,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
     });
 
     await this.catalog.ingestMessage({
-      messageId, aiResult: outcome.data, sender: sender ?? null, seenAt: new Date(), ownerWorkspaceId: workspaceId,
+      messageId, text, aiResult: outcome.data, senderPhone: last10(sender), seenAt: new Date(), ownerWorkspaceId: workspaceId,
     });
   }
 
@@ -254,10 +255,12 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
     const groupJid = msg.key?.remoteJid;
     if (!groupJid?.endsWith('@g.us')) return;
 
-    const text = msg.message?.conversation || msg.message?.extendedTextMessage?.text || '';
+    const text = textOf(msg);
     if (!text.trim()) return;
 
     const sender = msg.key?.participant || groupJid || '';
+    const senderPhone = senderPhoneOf(msg);
+    const senderName = (msg.pushName ?? '').trim() || null;
 
     // Private group linking code PAI-XXXX
     const paiMatch = text.trim().match(/^PAI-[A-Z0-9]{4}$/);
@@ -339,9 +342,14 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
         rawText: text,
         groupName: group.groupName,
         sender,
+        senderPhone,
+        senderName,
         receivedAt: now,
       },
-      update: { receivedAt: now, processedAt: null, processAttempts: 0, processError: null },
+      update: {
+        receivedAt: now, processedAt: null, processAttempts: 0, processError: null,
+        sender, senderPhone, senderName,   // a repost by someone else → the newest poster
+      },
       select: { id: true },
     }).catch((err) => {
       this.logger.error(`Message save failed: ${err.message}`);
@@ -373,7 +381,10 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
   private async processMessage(messageId: string): Promise<void> {
     const msg = await this.prisma.message.findUnique({
       where: { id: messageId },
-      select: { id: true, rawText: true, messageKey: true, sender: true, receivedAt: true, processedAt: true },
+      select: {
+        id: true, rawText: true, messageKey: true, sender: true, senderPhone: true, senderName: true,
+        receivedAt: true, processedAt: true,
+      },
     });
     if (!msg || msg.processedAt) return;
 
@@ -403,8 +414,15 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
         });
       }
 
-      const sender = msg.sender ?? null;
-      await this.catalog.ingestMessage({ messageId: msg.id, groupJid, aiResult, sender, seenAt: msg.receivedAt });
+      await this.catalog.ingestMessage({
+        messageId: msg.id,
+        groupJid,
+        aiResult,
+        text: msg.rawText,
+        senderPhone: msg.senderPhone ?? phoneFromJid(msg.sender),
+        senderName: msg.senderName,
+        seenAt: msg.receivedAt,
+      });
       await this.markProcessed(msg.id, msg.receivedAt, null);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
@@ -646,4 +664,35 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
       data: { active: false },
     });
   }
+}
+
+
+
+/** Text of a message, including photo/video/document captions and disappearing/view-once wrappers. */
+function textOf(msg: proto.IWebMessageInfo): string {
+  let m: any = msg.message;
+  for (let i = 0; i < 3 && m; i++) {
+    const inner =
+      m.ephemeralMessage?.message ?? m.viewOnceMessage?.message ?? m.viewOnceMessageV2?.message ??
+      m.documentWithCaptionMessage?.message ?? null;
+    if (!inner) break;
+    m = inner;
+  }
+  return (
+    m?.conversation || m?.extendedTextMessage?.text || m?.imageMessage?.caption ||
+    m?.videoMessage?.caption || m?.documentMessage?.caption || ''
+  );
+}
+
+/**
+ * Sender's phone. Newer WhatsApp sends privacy ids (@lid) that carry no number; Baileys then
+ * puts the real number in participantPn / participantAlt / senderPn when it knows it.
+ */
+function senderPhoneOf(msg: proto.IWebMessageInfo): string | null {
+  const k: any = msg.key ?? {};
+  for (const jid of [k.participantPn, k.participantAlt, k.senderPn, k.participant, (msg as any).participant]) {
+    const p = phoneFromJid(jid);
+    if (p) return p;
+  }
+  return null;
 }

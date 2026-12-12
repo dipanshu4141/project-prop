@@ -58,7 +58,7 @@ export class AdminWorkspacesService {
           _count: {
             select: {
               members:  true,
-              listings: true,
+              ownedListings: true,
               clients:  true,
             },
           },
@@ -81,7 +81,7 @@ export class AdminWorkspacesService {
       items: items.map((w) => ({
         ...w,
         memberCount:  w._count.members,
-        listingCount: w._count.listings,
+        listingCount: w._count.ownedListings,
         clientCount:  w._count.clients,
         _count: undefined,
       })),
@@ -116,9 +116,9 @@ export class AdminWorkspacesService {
         },
         _count: {
           select: {
-            listings: true,
+            ownedListings: true,
             clients:  true,
-            agents:   true,
+
           },
         },
       },

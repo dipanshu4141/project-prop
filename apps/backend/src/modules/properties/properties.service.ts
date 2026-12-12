@@ -3,10 +3,11 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AiParseResult, AiParserService } from '../../ai/property-parser/ai-parser/ai-parser.service';
-import { looksLikeGarbageName } from '../../common/utils/nameSanitizer';
 import { ALLOWED_RESTRICTION_CODES } from './tenantRules';
 import { ListingRefService } from '../catalog/listing-ref.service';
 import { CatalogMatchService } from '../catalog/catalog-match.service';
+import { ContactDirectoryService, contactColumns } from '../contacts/contact-directory.service';
+import { last10 } from '../contacts/contact-parser';
 
 @Injectable()
 export class PropertiesService {
@@ -17,6 +18,7 @@ export class PropertiesService {
     private aiParserService: AiParserService,
     private refs:            ListingRefService,
     private moduleRef:       ModuleRef,
+    private contacts:        ContactDirectoryService,
   ) {}
 
   /** Resolved lazily — CatalogModule imports this module, so it can't be injected directly. */
@@ -32,28 +34,22 @@ export class PropertiesService {
    * CATALOG — canonical property + parsed fields per property in a message
    * ================================================================ */
 
-  async resolveCatalogItems(aiResult: AiParseResult, senderNumber: string | null, seenAt: Date) {
+  /**
+   * Property fields + canonical id per item. Contacts are NOT set here — the caller adds
+   * contactColumns() from the contact parser. `phones` = parsed numbers in post order.
+   */
+  async resolveCatalogItems(aiResult: AiParseResult, phones: string[], seenAt: Date) {
     if (!aiResult || !Array.isArray(aiResult.properties)) return [];
-
-    const cleanSender  = extractIndianPhone(senderNumber || null);
-    const contactBlock = (aiResult as any).contactBlock || {};
-    const aiContacts   = normalizeContacts(contactBlock.contacts || []);
-    const chainPolicy  = mapChainPolicy((aiResult as any).chainPolicy);
-
-    const rawAgent  = contactBlock.agentName ? sanitizeHumanName(contactBlock.agentName) : null;
-    const agentName = rawAgent && isValidHumanName(rawAgent) && !looksLikeGarbageName(rawAgent) && !looksLikeFirm(rawAgent)
-      ? rawAgent
-      : null;
-    const firmName  = contactBlock.firmName && looksLikeFirm(contactBlock.firmName) ? contactBlock.firmName : null;
+    const chainPolicy = mapChainPolicy((aiResult as any).chainPolicy);
 
     const out: { canonicalPropertyId: string; fields: Record<string, any> }[] = [];
 
     for (const item of aiResult.properties as any[]) {
       try {
         // Nothing to identify it by — would create a new canonical on every repost.
-        if (isEmptyFingerprint(canonicalFingerprint(item, aiContacts))) continue;
+        if (isEmptyFingerprint(canonicalFingerprint(item, phones))) continue;
 
-        const canonicalPropertyId = await this.resolveOrCreateCanonical(item, aiContacts);
+        const canonicalPropertyId = await this.resolveOrCreateCanonical(item, phones);
         await this.clearStaleUnavailability(canonicalPropertyId, seenAt);
 
         out.push({
@@ -75,11 +71,6 @@ export class PropertiesService {
             urgencyLevel:       mapUrgency(item.urgencyLevel),
             tenantTypes:        sanitizeTenantTypes(item.tenantTypes),
             tenantRestrictions: sanitizeTenantRestrictions(item.tenantRestrictions),
-            agentName,
-            firmName,
-            contacts:           aiContacts,
-            senderContact:      cleanSender,
-            rawContactBlock:    JSON.stringify(contactBlock),
             confidence:         item.confidence || 0,
             chainPolicy,
           },
@@ -91,8 +82,8 @@ export class PropertiesService {
     return out;
   }
 
-  private async resolveOrCreateCanonical(item: any, contacts: string[]): Promise<string> {
-    const fingerprint = canonicalFingerprint(item, contacts);
+  private async resolveOrCreateCanonical(item: any, phones: string[]): Promise<string> {
+    const fingerprint = canonicalFingerprint(item, phones);
 
     if (isEmptyFingerprint(fingerprint)) {
       const cp = await this.prisma.canonicalProperty.create({ data: { globalRefCode: await this.nextGlobalRefCode() } });
@@ -218,13 +209,24 @@ export class PropertiesService {
     const outcome = await this.aiParserService.parseMessage(combinedRawText);
     if (!outcome.success) throw new BadRequestException(`Couldn't read the property details [${outcome.reason}]`);
 
-    const items = await this.resolveCatalogItems(outcome.data, normalizePhone(source.contactNumber), new Date());
+    // Private entry: parse + label with the directory, but never feed names back into it.
+    const mc = await this.contacts.forMessage({
+      text:        `${source.name ?? ''} - ${source.contactNumber}`,   // just the contact, not the whole form
+      senderPhone: last10(source.contactNumber),
+      senderName:  source.name ?? null,
+      firmHint:    source.firmName ?? (outcome.data as any)?.contactBlock?.firmName ?? null,
+    });
+    if (mc.phones.length === 0) throw new BadRequestException('Enter a valid 10-digit contact number');
+
+    const items = await this.resolveCatalogItems(outcome.data, mc.phones, new Date());
     for (const { canonicalPropertyId, fields } of items) {
       const dedupeKey = `prv:${workspaceId}:${canonicalPropertyId}`;
+      // A firm typed in the form is trusted as-is (it may not contain words like "Realty").
+      const data = { ...(fields as any), ...contactColumns(mc), firmName: source.firmName?.trim() || mc.firmName };
       const listing = await this.prisma.listing.upsert({
         where:  { dedupeKey },
-        update: { ...(fields as any), lastSeenAt: new Date() },
-        create: { ...(fields as any), visibility: 'PRIVATE', ownerWorkspaceId: workspaceId, dedupeKey, canonicalPropertyId },
+        update: { ...data, lastSeenAt: new Date() },
+        create: { ...data, visibility: 'PRIVATE', ownerWorkspaceId: workspaceId, dedupeKey, canonicalPropertyId },
       });
       this.scoreCatalogListing(listing.id);
     }
@@ -237,9 +239,13 @@ export class PropertiesService {
  * PURE HELPERS
  * ================================================================== */
 
-/** Physical fingerprint — same flat from the same realtor(s); phone order doesn't matter. */
-function canonicalFingerprint(item: any, contacts: string[]): string {
-  const sortedPhones = [...contacts].sort().join('+');
+/**
+ * Physical fingerprint — same flat from the same realtor. Uses the FIRST number in the post:
+ * realtors keep their lead number but add/drop/reorder the others between reposts
+ * (export check: 2.0 distinct first numbers vs 4.5 distinct number sets per active realtor).
+ */
+function canonicalFingerprint(item: any, phones: string[]): string {
+  const firstPhone = phones[0] ?? '';
   return [
     (item.city            || '').toLowerCase().trim(),
     (item.area            || '').toLowerCase().trim(),
@@ -248,7 +254,7 @@ function canonicalFingerprint(item: any, contacts: string[]): string {
     (item.propertySubType || '').toLowerCase().trim(),
     String(item.areaSqft  || ''),
     (item.listingType     || '').toLowerCase(),
-    sortedPhones,
+    firstPhone,
   ]
     .join('|')
     .replace(/\s+/g, '-');
@@ -312,26 +318,6 @@ function mapUrgency(v: any): UrgencyLevel {
   return UrgencyLevel.NORMAL;
 }
 
-function normalizeContacts(input: string[]): string[] {
-  const all: string[] = [];
-  for (const raw of input || []) {
-    for (const m of raw.match(/\+?\d[\d\s\-]{8,}/g) || []) {
-      const clean = m.replace(/\D/g, '');
-      if (clean.length >= 10) all.push(clean);
-    }
-  }
-  return [...new Set(all)];
-}
-
-function extractIndianPhone(jid: string | null): string | null {
-  if (!jid) return null;
-  const n = jid.split('@')[0].split(':')[0];
-  if (!/^\d+$/.test(n)) return null;
-  if (n.length === 10) return n;
-  if (n.length === 12 && n.startsWith('91')) return n.slice(2);
-  return null;
-}
-
 function normalizeBhk(input: any): string | null {
   if (!input) return null;
   const text = String(input).toLowerCase();
@@ -340,45 +326,4 @@ function normalizeBhk(input: any): string | null {
   const n = parseFloat((text.match(/\d+(?:\.5)?/) || [])[0] || '');
   if (isNaN(n) || n <= 0 || n > 20) return null;
   return `${n}BHK`;
-}
-
-function normalizePhone(input: string): string | null {
-  if (!input) return null;
-  let digits = input.replace(/\D/g, '');
-  if (digits.length > 10) digits = digits.slice(-10);
-  return digits.length === 10 ? digits : null;
-}
-
-function looksLikeFirm(line: string): boolean {
-  const l = line.toLowerCase();
-  return ['realty','real estate','estate','properties','property','broker','consultant','associates','group','infratech','developers'].some((k) => l.includes(k));
-}
-
-function sanitizeHumanName(input: string): string | null {
-  if (!input) return null;
-  let s = input.trim()
-    .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, ' ')
-    .replace(/[*_~•]+/g, ' ')
-    .replace(/\+?\d[\d\s\-]{8,}/g, ' ');
-  const honorifics = ['mr','mr.','mrs','mrs.','ms','ms.','shri','shree','smt','sir','madam'];
-  s = s.split(/\s+/).filter((w) => !honorifics.includes(w.toLowerCase())).join(' ');
-  s = s.replace(/\./g, ' ').replace(/[-,–—:]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!s) return null;
-  return s.toLowerCase().split(' ').map((w) => w.length === 1 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)).join(' ');
-}
-
-function isValidHumanName(name: string): boolean {
-  if (!name) return false;
-  const raw   = name.trim();
-  const lower = raw.toLowerCase();
-  const blocked = new Set(['-','name','agent','broker','mobile','phone','contact','call','number','whatsapp']);
-  if (blocked.has(lower.replace(':', ''))) return false;
-  if (raw.length < 3 || raw.length > 50)   return false;
-  if (/\d/.test(raw))                       return false;
-  const nonHuman = ['building','tower','block','society','residency','apartment','apartments','complex','heights','plaza','road','street','lane','nagar','sector','phase','near','opp','opposite','behind','metro','property','properties','realty','estate','brokerage'];
-  if (nonHuman.some((w) => lower.includes(w))) return false;
-  const parts = raw.split(/\s+/);
-  if (parts.length < 1 || parts.length > 4) return false;
-  for (const p of parts) { if (!/^[A-Z][a-z]*$/.test(p)) return false; }
-  return true;
 }

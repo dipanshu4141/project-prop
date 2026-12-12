@@ -16,7 +16,7 @@ export class PropertyShareService {
   }) {
     return this.prisma.propertyShare.create({
       data: {
-        listingId:     data.listingId,
+        catalogListingId: data.listingId,
         workspaceId:   data.workspaceId,
         platform:      data.platform,
         targetType:    data.targetType,

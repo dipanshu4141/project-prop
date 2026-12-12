@@ -2,6 +2,7 @@
 
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { agentsFor } from '../contacts/contact-view';
 
 export interface CanonicalListQuery {
   page?:           number;
@@ -147,19 +148,17 @@ export class AdminPropertiesService {
     const { globalListings, ...rest } = cp;
     return {
       ...rest,
-      listings: globalListings.map(({ ownerWorkspace, sources, _count, contacts, senderContact, agentName, firmName, ...l }) => {
-        const phones = contacts.length ? contacts : senderContact ? [senderContact] : [];
+      listings: globalListings.map(({ ownerWorkspace, sources, _count, contacts, senderContact, firmName, ...l }) => {
+        const agents = agentsFor(l.id, l.contactPeople, firmName);
         return {
           ...l,
           contacts,
           senderContact,
-          agentName,
+          agentName: agents[0]?.name ?? null,
           firmName,
           workspace: ownerWorkspace,  // null = public listing
           message: sources[0]?.messageId ? byId.get(sources[0].messageId) ?? null : null,
-          listingAgents: phones.length
-            ? [{ agent: { name: agentName, firmName, phones: phones.map((phone) => ({ phone })) } }]
-            : [],
+          listingAgents: agents.map((agent) => ({ agent })),
           price: l.price?.toString() ?? null,
           deposit: l.deposit?.toString() ?? null,
           clientCount: _count.clientProperties,

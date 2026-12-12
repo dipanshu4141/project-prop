@@ -5,6 +5,7 @@ import { LocalityService } from '../requirements/locality.service';
 import { DealsService } from '../deals/deals.service';
 import { ListingRefService, refCodeFor } from './listing-ref.service';
 import { CatalogMatchService } from './catalog-match.service';
+import { agentsFor } from '../contacts/contact-view';
 
 const MMR_CITIES = ['Mumbai', 'Thane', 'Navi Mumbai'];
 const WAITING: MatchCandidateStatus[] = ['CALL_NO_ANSWER', 'AWAITING_AVAILABILITY', 'AWAITING_MEDIA'];
@@ -22,7 +23,7 @@ function flatten(raw: any): Record<string, any> {
 const MATCH_LISTING_SELECT = {
   id: true, visibility: true, ownerWorkspaceId: true, canonicalPropertyId: true,
   bhk: true, propertySubType: true, area: true, location: true, price: true, listingType: true,
-  areaSqft: true, furnishing: true, contacts: true, senderContact: true, agentName: true, chainPolicy: true,
+  areaSqft: true, furnishing: true, contacts: true, senderContact: true, firmName: true, contactPeople: true, chainPolicy: true,
   sources: { orderBy: { lastSeenAt: 'desc' as const }, take: 1, select: { group: { select: { groupName: true } } } },
 } as const;
 
@@ -213,7 +214,6 @@ export class CatalogRequirementsService {
     const f = m.followUps?.[0];
     const l = m.listing;
     const isMine = mine.has(l.id);
-    const phones: string[] = l.contacts?.length ? l.contacts : l.senderContact ? [l.senderContact] : [];
     return {
       id: m.id,
       score: m.score,
@@ -241,7 +241,7 @@ export class CatalogRequirementsService {
         contacts: l.contacts,
         senderContact: l.senderContact,
         message: { groupName: l.sources?.[0]?.group?.groupName ?? null },
-        listingAgents: phones.length ? [{ agent: { name: l.agentName ?? null, phones: phones.map((p) => ({ phone: p })) } }] : [],
+        listingAgents: agentsFor(l.id, l.contactPeople, l.firmName ?? null).map((agent) => ({ agent })),
       },
     };
   }

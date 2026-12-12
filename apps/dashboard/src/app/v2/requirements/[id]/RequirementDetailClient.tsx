@@ -479,14 +479,10 @@ function CandidateCard({
           <p className="mt-0.5 truncate text-[13px] text-slate-500">{locationLine}</p>
         </div>
         <div className="flex flex-shrink-0 items-center gap-1">
-          {r.isPrivate && (
-            <button
-              onClick={() => setEditing((v) => !v)}
-              className="mt-2 inline-flex items-center gap-1 text-[12px] font-medium text-indigo-700 hover:underline"
-            >
-              <Pencil className="h-3 w-3" /> Edit budget / localities
-            </button>
+          {listing.isMine && (
+            <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-semibold text-white">Yours</span>
           )}
+          <ScoreBadge score={candidate.score} />
           <StatusMenu options={moveOptionsFor('NEW')} onSelect={(s) => onAdvance(candidate.id, s)} />
         </div>
       </div>

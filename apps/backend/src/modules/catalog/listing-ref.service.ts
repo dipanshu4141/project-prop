@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { MediaType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { agentsFor } from '../contacts/contact-view';
 
 export type ListingRef = {
   id: string;
@@ -38,10 +39,10 @@ export function catalogListingSelect(workspaceId: string) {
     furnishing: true,
     urgencyLevel: true,
     availability: true,
-    agentName: true,
     firmName: true,
     contacts: true,
     senderContact: true,
+    contactPeople: true,
     lastSeenAt: true,
     states: {
       where: { workspaceId },
@@ -64,10 +65,7 @@ export function catalogListingSelect(workspaceId: string) {
 /** Same field names the pages already use for a listing. */
 export function listingView(l: any) {
   const s = l.states?.[0];
-  const phones: string[] = l.contacts?.length ? l.contacts : l.senderContact ? [l.senderContact] : [];
-  const agent = phones.length
-    ? { id: `contact-${l.id}`, name: l.agentName ?? null, firmName: l.firmName ?? null, isMerged: false, phones: phones.map((p) => ({ phone: p })) }
-    : null;
+  const agents = agentsFor(l.id, l.contactPeople, l.firmName ?? null);
 
   return {
     id: l.id,
@@ -90,10 +88,10 @@ export function listingView(l: any) {
     urgencyLevel: l.urgencyLevel,
     availability: s?.availability ?? l.availability,
     notes: s?.notes ?? null,
-    agentName: l.agentName,
+    agentName: agents[0]?.name ?? null,
     firmName: l.firmName,
-    agents: agent ? [agent] : [],
-    listingAgents: agent ? [{ agent }] : [],
+    agents,
+    listingAgents: agents.map((agent) => ({ agent })),
     media: l.media ?? [],
     lastSeenAt: l.lastSeenAt,
   };

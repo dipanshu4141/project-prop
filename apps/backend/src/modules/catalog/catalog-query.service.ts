@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
 
 import { ListingRefService, refCodeFor } from './listing-ref.service';
+import { ContactDirectoryService } from '../contacts/contact-directory.service';
+import { agentsFor } from '../contacts/contact-view';
 import { CatalogMatchService } from './catalog-match.service';
 
 const MMR_CITIES = ['Mumbai', 'Thane', 'Navi Mumbai'];
@@ -28,8 +30,9 @@ function dateRange(preset?: string): { gte: Date } | null {
 export class CatalogQueryService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly refs: ListingRefService,
     private readonly matcher: CatalogMatchService,
+    private readonly refs: ListingRefService,
+    private readonly contacts: ContactDirectoryService,
   ) {}
 
   private visibleTo(workspaceId: string): Prisma.ListingWhereInput {
@@ -255,13 +258,8 @@ export class CatalogQueryService {
     if (ref.visibility !== 'PRIVATE' || ref.ownerWorkspaceId !== workspaceId) {
       throw new ForbiddenException('Realtors on public listings come from the original post.');
     }
-    const phone = String(rawPhone ?? '').replace(/\D/g, '').slice(-10);
-    if (phone.length !== 10) throw new BadRequestException('Enter a valid 10-digit phone number');
-
-    const l = await this.prisma.listing.findUnique({ where: { id: ref.id }, select: { contacts: true } });
-    if (l && !l.contacts.includes(phone)) {
-      await this.prisma.listing.update({ where: { id: ref.id }, data: { contacts: { push: phone } } });
-    }
+    const added = await this.contacts.addToListing(ref.id, rawPhone);
+    if (!added) throw new BadRequestException('Enter a valid 10-digit phone number');
     return this.detail(workspaceId, ref.id);
   }
 
@@ -287,7 +285,6 @@ export class CatalogQueryService {
 
   private toView(l: any) {
     const state = l.states?.[0];
-    const phones: string[] = l.contacts?.length ? l.contacts : l.senderContact ? [l.senderContact] : [];
 
     return {
       id: l.id,
@@ -328,9 +325,7 @@ export class CatalogQueryService {
       notes: state?.notes ?? null,
 
       firmName: l.firmName,
-      agents: phones.length
-        ? [{ id: `contact-${l.id}`, name: l.agentName, isMerged: false, phones: phones.map((p) => ({ phone: p })) }]
-        : [],
+      agents: agentsFor(l.id, l.contactPeople, l.firmName ?? null),
 
       sourceGroups: (l.sources ?? []).map((s: any) => s.group.groupName),
       firstSeenAt: l.firstSeenAt,
