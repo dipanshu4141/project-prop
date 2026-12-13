@@ -1301,7 +1301,7 @@ export default function LeadsPage() {
 
   return (
     <PageContainer className="bg-[#F7F5F0]">
-      <PageHeader
+      {/* <PageHeader
         title="Leads"
         actions={
           <button
@@ -1315,7 +1315,15 @@ export default function LeadsPage() {
             <span className="sm:hidden">Add</span>
           </button>
         }
-      />
+      /> */}
+
+      <button
+        onClick={() => setShowCreateClient(true)}
+        aria-label="Add client"
+        className="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-700 text-white shadow-lg transition-all duration-300 ease-out hover:bg-emerald-800 active:scale-95 lg:bottom-6 lg:right-8"
+      >
+        <Plus className="h-6 w-6" />
+      </button>
 
       {showCreateClient && (
         <CreateClientModal onClose={() => setShowCreateClient(false)} />

@@ -1,8 +1,10 @@
 "use client";
 
-import { X, FileText, MessageSquare, ChevronRight, Check } from "lucide-react";
+import { X, FileText, MessageSquare, ChevronRight, Check, Bookmark, Plus } from "lucide-react";
 import { useState, ChangeEvent, useEffect } from "react";
-import { apiPost } from "@/lib/api";
+import { apiGet, apiPost } from "@/lib/api";
+
+type Collection = { id: string; name: string; emoji?: string | null };
 
 /* ------------------------------------------------------------------ */
 /* TYPES  (unchanged)                                                  */
@@ -51,6 +53,11 @@ export default function AddPropertyModal({
   open: boolean;
   onClose: () => void;
 }) {
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [collectionId, setCollectionId] = useState("");
+  const [showNew, setShowNew] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [creating, setCreating] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   const [method, setMethod] = useState<AddMethod>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -64,6 +71,9 @@ export default function AddPropertyModal({
   });
 
   function resetState() {
+    setCollectionId("");
+    setShowNew(false);
+    setNewName("");
     setStep(1);
     setMethod(null);
     setFormData({});
@@ -77,6 +87,11 @@ export default function AddPropertyModal({
     resetState();
   }, [open]);
 
+    useEffect(() => {
+    if (!open || step !== 2) return;
+    apiGet<Collection[]>("/collections").then(setCollections).catch(() => {});
+  }, [open, step]);
+
   if (!open) return null;
 
   function updateForm<K extends keyof PropertyFormData>(k: K, v: string) {
@@ -85,6 +100,22 @@ export default function AddPropertyModal({
 
   function updateSource<K extends keyof SourceData>(k: K, v: string) {
     setSource((s) => ({ ...s, [k]: v }));
+  }
+
+    async function createCollection() {
+    if (!newName.trim() || creating) return;
+    setCreating(true);
+    try {
+      const col = await apiPost<Collection>("/collections", { name: newName.trim(), emoji: "📁" });
+      setCollections((c) => [col, ...c]);
+      setCollectionId(col.id);
+      setShowNew(false);
+      setNewName("");
+    } catch {
+      alert("Couldn't create collection");
+    } finally {
+      setCreating(false);
+    }
   }
 
   async function handleSubmit() {
@@ -106,11 +137,20 @@ export default function AddPropertyModal({
       source,
     };
 
-    try {
-      await apiPost('/properties/manual', payload);
+        try {
+      const res = await apiPost<{ listingIds?: string[] }>("/properties/manual", payload);
+      if (collectionId && res?.listingIds?.length) {
+        try {
+          await Promise.all(
+            res.listingIds.map((id) => apiPost(`/collections/${collectionId}/items`, { listingId: id })),
+          );
+        } catch {
+          alert("Property added, but saving it to the collection failed");
+        }
+      }
       onClose();
-    } catch {
-      alert("Failed to add property");
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Failed to add property");
     } finally {
       setSubmitting(false);
     }
@@ -262,6 +302,56 @@ export default function AddPropertyModal({
           )}
 
           {/* SOURCE — shown on step 2 */}
+                    {/* COLLECTION — optional */}
+          {step === 2 && (
+            <FormSection title="Save to collection" subtitle="Optional — file it in a collection right away">
+              <div className="space-y-2">
+                <select
+                  value={collectionId}
+                  onChange={(e) => setCollectionId(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 focus:outline-none focus:border-slate-400"
+                >
+                  <option value="">No collection</option>
+                  {collections.map((c) => (
+                    <option key={c.id} value={c.id}>{c.emoji ?? "📁"} {c.name}</option>
+                  ))}
+                </select>
+
+                {showNew ? (
+                  <div className="flex gap-2">
+                    <input
+                      autoFocus
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && createCollection()}
+                      placeholder="Collection name"
+                      className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-400"
+                    />
+                    <button
+                      onClick={createCollection}
+                      disabled={!newName.trim() || creating}
+                      className="rounded-lg bg-[#0B1F14] px-3 text-[12.5px] font-semibold text-white disabled:opacity-50"
+                    >
+                      {creating ? "…" : "Create"}
+                    </button>
+                    <button
+                      onClick={() => { setShowNew(false); setNewName(""); }}
+                      className="rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] text-slate-600"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setShowNew(true)}
+                    className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-500 hover:text-slate-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> New collection
+                  </button>
+                )}
+              </div>
+            </FormSection>
+          )}
           {step === 2 && (
             <FormSection title="Source info" subtitle="Required to create the agent record">
               <FieldGrid>

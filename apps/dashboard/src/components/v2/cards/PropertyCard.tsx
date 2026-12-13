@@ -547,14 +547,11 @@
 
 
 
-
-
-
 'use client';
 
 // apps/dashboard/src/components/v2/cards/PropertyCard.tsx
 
-import { Eye, MapPin, Zap, Check } from 'lucide-react';
+import { MapPin, Zap, Check, Eye } from 'lucide-react';
 import { type AvailabilityStatus } from '@/components/v2/property/PropertyStatusSelect';
 import { SaveToCollectionButton } from '@/components/v2/collections/SaveToCollectionButton';
 
@@ -595,6 +592,8 @@ type PropertyCardProps = {
   selectionMode?:     boolean;
   selected?:          boolean;
   savedInCollection?: boolean;
+  /** Tighter layout for 2-per-row on mobile: smaller padding, no meta line, initials only. */
+  compact?:           boolean;
   onToggleSelect?:    () => void;
   onView?:            () => void;
 };
@@ -650,9 +649,9 @@ function initials(name?: string | null) {
 }
 
 const AVAILABILITY_META: Partial<Record<AvailabilityStatus, { label: string; cls: string }>> = {
-  UNDER_NEGOTIATION: { label: 'Negotiating', cls: 'bg-amber-50 text-amber-700' },
-  ON_HOLD:           { label: 'On hold',     cls: 'bg-orange-50 text-orange-700' },
-  CLOSED:            { label: 'Closed',      cls: 'bg-slate-100 text-slate-500' },
+  UNDER_NEGOTIATION: { label: 'Negotiating', cls: 'bg-amber-50 text-amber-700 ring-amber-200' },
+  ON_HOLD:           { label: 'On hold',     cls: 'bg-orange-50 text-orange-700 ring-orange-200' },
+  CLOSED:            { label: 'Closed',      cls: 'bg-slate-100 text-slate-500 ring-slate-200' },
 };
 
 /* ------------------------------------------------------------------ */
@@ -664,6 +663,7 @@ export function PropertyCard({
   selectionMode = false,
   selected = false,
   savedInCollection = false,
+  compact = false,
   onToggleSelect,
   onView,
 }: PropertyCardProps) {
@@ -681,88 +681,123 @@ export function PropertyCard({
   const availability = AVAILABILITY_META[p.availability];
   const isSale = p.listingType === 'SALE';
 
+  // One status slot, in priority order: selection > urgent > availability > age.
+  const statusSlot = selectionMode ? 'select' : isUrgent ? 'urgent' : availability ? 'availability' : 'age';
+
   return (
     <div
+      role={selectionMode ? 'checkbox' : undefined}
+      aria-checked={selectionMode ? selected : undefined}
+      tabIndex={selectionMode ? 0 : undefined}
       onClick={() => selectionMode && onToggleSelect?.()}
+      onKeyDown={(e) => {
+        if (selectionMode && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onToggleSelect?.();
+        }
+      }}
       className={[
-        'group relative flex h-full flex-col rounded-2xl bg-white p-4 transition-all duration-150',
+        'group relative flex h-full flex-col rounded-xl border bg-white transition-all duration-200',
+        compact ? 'p-3' : 'p-5',
+        'focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2',
         selected
-          ? 'ring-2 ring-emerald-400 shadow-[0_4px_16px_rgba(16,185,129,0.15)]'
-          : 'shadow-[0_1px_2px_rgba(0,0,0,0.04),0_4px_16px_rgba(11,31,20,0.05)] hover:shadow-[0_2px_4px_rgba(0,0,0,0.05),0_8px_24px_rgba(11,31,20,0.08)]',
+          ? 'border-emerald-500 shadow-[0_0_0_1px_rgba(16,185,129,1)]'
+          : 'border-slate-200/80 shadow-sm hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md',
+        selectionMode ? 'cursor-pointer' : '',
       ].join(' ')}
     >
-      {/* Label row */}
-      <div className="flex items-center justify-between gap-2">
+      {/* Top row: listing type + status */}
+      <div className="flex items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
-          <p className={`text-[12px] font-medium uppercase tracking-wide ${isSale ? 'text-violet-700' : 'text-emerald-700'}`}>
-            For {isSale ? 'sale' : 'rent'}
-          </p>
+          <span
+            className={[
+              'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold uppercase tracking-wider',
+              compact ? 'text-[10px]' : 'gap-1.5 px-2 text-[11px]',
+              isSale ? 'bg-violet-50 text-violet-700' : 'bg-emerald-50 text-emerald-700',
+            ].join(' ')}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${isSale ? 'bg-violet-500' : 'bg-emerald-500'}`} />
+            {isSale ? 'Sale' : 'Rent'}
+          </span>
           {p.isPrivate && (
-            <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">Mine</span>
+            <span className="rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white">
+              Mine
+            </span>
           )}
         </div>
 
-        {selectionMode ? (
-          <span className={[
-            'flex h-6 w-6 items-center justify-center rounded-full border-2 transition-all',
-            selected ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-300 bg-white',
-          ].join(' ')}>
-            {selected && <Check className="h-3.5 w-3.5" />}
+        {statusSlot === 'select' && (
+          <span
+            className={[
+              'flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border transition-colors',
+              selected ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 bg-white',
+            ].join(' ')}
+          >
+            {selected && <Check className="h-3 w-3" strokeWidth={3} />}
           </span>
-        ) : isUrgent ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+        )}
+        {statusSlot === 'urgent' && (
+          <span className="inline-flex items-center gap-1 rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
             <Zap className="h-3 w-3" /> Urgent
           </span>
-        ) : availability ? (
-          <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${availability.cls}`}>{availability.label}</span>
-        ) : (
-          <span className="text-[12px] text-slate-400" title="Last seen in WhatsApp groups">{timeAgo(p.lastSeenAt)}</span>
+        )}
+        {statusSlot === 'availability' && availability && (
+          <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${availability.cls}`}>
+            {availability.label}
+          </span>
+        )}
+        {statusSlot === 'age' && (
+          <span className="text-[11px] text-slate-400" title="Last seen in WhatsApp groups">
+            {timeAgo(p.lastSeenAt)}
+          </span>
         )}
       </div>
 
-      {/* Title + price */}
-      <p className="mt-1 truncate text-[16px] font-semibold leading-snug text-[#0B1F14]">{title}</p>
-      <div className="mt-0.5 flex items-baseline gap-1">
-        <span className="text-[20px] font-bold tracking-tight text-[#0B1F14]">{price.main}</span>
-        {price.suffix && <span className="text-[13px] text-slate-500">{price.suffix}</span>}
+      {/* Price first: the decision driver */}
+      <div className={`${compact ? 'mt-3' : 'mt-4'} flex items-baseline gap-1`}>
+        <span className={`${compact ? 'text-[17px]' : 'text-[22px]'} font-semibold tracking-tight tabular-nums text-slate-900`}>
+          {price.main}
+        </span>
+        {price.suffix && <span className="text-[12px] font-medium text-slate-500">{price.suffix}</span>}
       </div>
 
-      {/* Location + meta */}
-      <div className="mt-3 flex items-center gap-2 text-[13px] text-slate-600">
-        <MapPin className="h-4 w-4 flex-shrink-0 text-emerald-700" strokeWidth={1.75} />
+      {/* Title + location */}
+      <p className={`mt-1 truncate font-medium text-slate-800 ${compact ? 'text-[13px]' : 'text-[15px]'}`}>{title}</p>
+      <div className={`${compact ? 'mt-1' : 'mt-2'} flex min-w-0 items-center gap-1.5 text-[12px] text-slate-500`}>
+        <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-slate-400" strokeWidth={2} />
         <span className="truncate">{locationLine}</span>
       </div>
-      {meta && <p className="mt-1 pl-6 text-[12px] text-slate-500">{meta}</p>}
+      {!compact && meta && <p className="mt-1.5 pl-5 text-[12px] text-slate-400">{meta}</p>}
 
-      {/* Footer */}
-      <div className="mt-auto pt-3">
-        <div className="flex items-center gap-2 border-t border-slate-100 pt-3">
-          {primaryAgent?.name ? (
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-sky-100 text-[10px] font-bold text-sky-700">
-                {initials(primaryAgent.name)}
-              </span>
-              <span className="truncate text-[12px] font-medium text-slate-600">
+      {/* Footer: who to call, and the action */}
+      <div className={`mt-auto flex items-center gap-2 border-t border-slate-100 ${compact ? 'mt-3 pt-3' : 'mt-5 pt-4'}`}>
+        {primaryAgent?.name ? (
+          <div className="flex min-w-0 items-center gap-2" title={primaryAgent.name}>
+            <span className={`flex flex-shrink-0 items-center justify-center rounded-full bg-slate-100 font-semibold text-slate-600 ${compact ? 'h-6 w-6 text-[9px]' : 'h-7 w-7 text-[10px]'}`}>
+              {initials(primaryAgent.name)}
+            </span>
+            {!compact && (
+              <span className="truncate text-[12.5px] font-medium text-slate-700">
                 {primaryAgent.name}
-                {extraAgents > 0 && <span className="text-slate-400"> +{extraAgents}</span>}
+                {extraAgents > 0 && <span className="font-normal text-slate-400"> +{extraAgents}</span>}
               </span>
-            </div>
-          ) : (
-            <span className="text-[12px] text-slate-400">No realtor linked</span>
-          )}
-
-          <div className="ml-auto flex flex-shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
-            {selectionMode ? (
-              <button
-                onClick={() => onView?.()}
-                className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12px] font-medium text-emerald-700 hover:bg-emerald-50"
-              >
-                <Eye className="h-3.5 w-3.5" /> View
-              </button>
-            ) : (
-              <SaveToCollectionButton listingId={p.id} saved={savedInCollection} />
             )}
           </div>
+        ) : (
+          !compact && <span className="text-[12px] text-slate-400">No realtor linked</span>
+        )}
+
+        <div className="ml-auto flex flex-shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
+          {selectionMode ? (
+            <button
+              onClick={() => onView?.()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            >
+              <Eye className="h-3.5 w-3.5" /> {compact ? null : 'View'}
+            </button>
+          ) : (
+            <SaveToCollectionButton listingId={p.id} saved={savedInCollection} />
+          )}
         </div>
       </div>
     </div>

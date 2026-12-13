@@ -42,7 +42,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* No overflow on <main>: the page body scrolls, so position:sticky
           inside pages (filter bars, action bars) sticks to the viewport. */}
       <main className="min-w-0 flex-1 pt-14 pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pt-0 lg:pb-0">
-        <TrialBanner />
+        {/* <TrialBanner /> */}
         {children}
       </main>
     </div>

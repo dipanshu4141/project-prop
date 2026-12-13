@@ -137,11 +137,8 @@ export default function RequirementsClient() {
 
   return (
     <>
-      {/* ── FILTERS — desktop: sticky at top; mobile: fixed glass dock above the bottom nav ── */}
-      <div className="hidden lg:sticky lg:top-0 lg:z-20 lg:-mx-[var(--gutter)] lg:block">
-        <RequirementFilters value={filters} onChange={applyFilters} />
-      </div>
-      <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 lg:hidden">
+      {/* ── FILTERS — mobile: in flow at top; desktop: sticky at top ── */}
+      <div className="lg:sticky lg:top-0 lg:z-20 lg:-mx-[var(--gutter)] lg:px-[var(--gutter)] lg:bg-[#F7F5F0] lg:py-3">
         <RequirementFilters value={filters} onChange={applyFilters} />
       </div>
 
@@ -203,10 +200,6 @@ export default function RequirementsClient() {
         )}
 
         {/* ── PAGINATION ── */}
-        {/* Clears the fixed mobile filter dock — approximate; tighten if the
-            dock's height (chip rows wrapping) doesn't match in practice. */}
-        <div className="h-32 lg:hidden" aria-hidden="true" />
-
         {pages > 1 && (
           <div className="mt-8 mb-4 flex items-center justify-center gap-1.5">
             <PageBtn disabled={page <= 1} onClick={() => router.push(`?${updateParam(searchParams, 'page', page - 1)}`)} aria-label="Previous">

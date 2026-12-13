@@ -11,7 +11,7 @@ export default async function CollectionsPage() {
   const collections = await getCollections();
 
   return (
-    <div className="min-h-screen bg-[#F7F5F0] pt-14 lg:pt-0">
+    <div className="min-h-screen bg-[#F7F5F0]">
       <div className="mx-auto max-w-[1400px] px-4 sm:px-6 py-4 sm:py-6">
 
         <div className="flex items-center justify-between mb-6">

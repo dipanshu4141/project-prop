@@ -162,6 +162,7 @@ export class PropertiesService {
 
   /* ================================================================
    * MANUAL PROPERTY CREATION — always PRIVATE to the workspace
+   * FORM = structured fields, no AI.  TEXT = pasted message, parsed by Gemini.
    * ================================================================ */
 
   async createManualProperty(
@@ -199,26 +200,37 @@ export class PropertiesService {
         .join('\n');
     }
 
-    const combinedRawText = [sourceBlock, detailsText].join('\n\n');
-    const messageKey      = `manual-${Date.now()}`;
-
-    await this.prisma.message.create({
-      data: { workspaceId, id: messageKey, groupName: 'MANUAL', messageKey, rawText: combinedRawText },
-    });
-
-    const outcome = await this.aiParserService.parseMessage(combinedRawText);
-    if (!outcome.success) throw new BadRequestException(`Couldn't read the property details [${outcome.reason}]`);
+    // Validate before writing anything.
+    let parsed: AiParseResult;
+    if (method === 'FORM') {
+      parsed = formToAiResult(propertyData);   // structured fields: no AI
+      const p: any = parsed.properties[0];
+      if (!p.listingType) throw new BadRequestException('Select a listing type');
+      if (!p.area && !p.city) throw new BadRequestException('Enter an area or city');
+    } else {
+      const outcome = await this.aiParserService.parseMessage([sourceBlock, detailsText].join('\n\n'));
+      if (!outcome.success) throw new BadRequestException(`Couldn't read the property details [${outcome.reason}]`);
+      parsed = outcome.data;
+    }
 
     // Private entry: parse + label with the directory, but never feed names back into it.
     const mc = await this.contacts.forMessage({
       text:        `${source.name ?? ''} - ${source.contactNumber}`,   // just the contact, not the whole form
       senderPhone: last10(source.contactNumber),
       senderName:  source.name ?? null,
-      firmHint:    source.firmName ?? (outcome.data as any)?.contactBlock?.firmName ?? null,
+      firmHint:    source.firmName ?? (parsed as any)?.contactBlock?.firmName ?? null,
     });
     if (mc.phones.length === 0) throw new BadRequestException('Enter a valid 10-digit contact number');
 
-    const items = await this.resolveCatalogItems(outcome.data, mc.phones, new Date());
+    const combinedRawText = [sourceBlock, detailsText].join('\n\n');
+    const messageKey      = `manual-${Date.now()}`;
+    await this.prisma.message.create({
+      data: { workspaceId, id: messageKey, groupName: 'MANUAL', messageKey, rawText: combinedRawText },
+    });
+
+    const items = await this.resolveCatalogItems(parsed, mc.phones, new Date());
+    if (items.length === 0) throw new BadRequestException('Add at least an area, BHK or building so the property can be identified');
+    const listingIds: string[] = [];
     for (const { canonicalPropertyId, fields } of items) {
       const dedupeKey = `prv:${workspaceId}:${canonicalPropertyId}`;
       // A firm typed in the form is trusted as-is (it may not contain words like "Realty").
@@ -228,16 +240,42 @@ export class PropertiesService {
         update: { ...data, lastSeenAt: new Date() },
         create: { ...data, visibility: 'PRIVATE', ownerWorkspaceId: workspaceId, dedupeKey, canonicalPropertyId },
       });
+      listingIds.push(listing.id);
       this.scoreCatalogListing(listing.id);
     }
 
-    return { success: true };
+    return { success: true, listingIds };
   }
 }
 
 /* ==================================================================
  * PURE HELPERS
  * ================================================================== */
+
+/** FORM mode: build the parser's result shape straight from the form fields (no AI). */
+function formToAiResult(d: any): AiParseResult {
+  const num = (v: any) => {
+    const n = Math.round(Number(String(v ?? '').replace(/[^\d.]/g, '')));
+    return n > 0 ? n : null;
+  };
+  const s = (v: any) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  return {
+    properties: [{
+      listingType:      s(d?.listingType),
+      transactionType:  s(d?.listingType),
+      propertyCategory: s(d?.category),
+      city:             s(d?.city),
+      area:             s(d?.area),
+      building:         s(d?.building),
+      location:         s(d?.location),
+      bhk:              s(d?.bhk),
+      furnishing:       s(d?.furnishing),
+      price:            num(d?.price),
+      deposit:          num(d?.deposit),
+      confidence:       1,
+    }],
+  } as any;
+}
 
 /**
  * Physical fingerprint — same flat from the same realtor. Uses the FIRST number in the post:

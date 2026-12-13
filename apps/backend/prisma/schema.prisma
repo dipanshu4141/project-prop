@@ -930,6 +930,7 @@ model Message {
   @@index([workspaceId, receivedAt])
   @@index([processedAt, receivedAt])
   @@index([groupName, receivedAt])
+  @@index([receivedAt])
 }
 
 // Add to schema.prisma
