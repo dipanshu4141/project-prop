@@ -26,6 +26,7 @@ const LONG_PRESS_MS = 450;
 
 function toProperty(l: any): Property {
   return {
+    refCode: l.refCode ?? '',
     id: l.id,
     listingType: l.listingType,
     propertyCategory: l.propertyCategory ?? '',
