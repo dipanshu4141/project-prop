@@ -69,7 +69,7 @@ function PlanStep({ onNext }: { onNext: () => void }) {
             <p className="text-[12px] text-gray-400 mt-0.5">Individual realtor</p>
           </div>
           <div className="text-right">
-            <p className="text-2xl font-bold" style={{ color: '#0B1F14' }}>₹999</p>
+            <p className="text-2xl font-bold" style={{ color: '#0B1F14' }}>₹7499</p>
             <p className="text-[11px] text-gray-400">/month</p>
           </div>
         </div>
@@ -103,7 +103,7 @@ function PlanStep({ onNext }: { onNext: () => void }) {
         {loading ? 'Setting up…' : <> Start 14-day free trial <ChevronRight className="h-4 w-4" /> </>}
       </button>
       <p className="text-center text-xs text-gray-400">
-        ₹999/month after trial · Cancel anytime · Inclusive of GST
+        ₹7499/month after trial · Cancel anytime · Inclusive of GST
       </p>
     </div>
   );

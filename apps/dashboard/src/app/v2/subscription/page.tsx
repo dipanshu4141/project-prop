@@ -71,7 +71,7 @@ function FloatingCTA({ paying, onSubscribe, isTrialing, days, onContinue }: {
           className="w-full h-12 rounded-xl bg-[#0B1F14] text-[14px] font-bold text-white hover:bg-[#1A3525] disabled:opacity-60 transition-colors flex items-center justify-center gap-2 shadow-lg shadow-[#0B1F14]/20">
           {paying
             ? <><Loader2 className="h-4 w-4 animate-spin" /> Processing…</>
-            : <><Zap className="h-4 w-4 text-emerald-400" /> Subscribe now · ₹999/month</>
+            : <><Zap className="h-4 w-4 text-emerald-400" /> Subscribe now · ₹7499/month</>
           }
         </button>
         {isTrialing && days > 0 && (
@@ -313,7 +313,7 @@ export default function SubscriptionPage() {
                     <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-400">Pro Plan</p>
                   </div>
                   <div className="flex items-baseline gap-1">
-                    <span className="text-[36px] font-bold text-white">₹999</span>
+                    <span className="text-[36px] font-bold text-white">₹7499</span>
                     <span className="text-[13px] text-white/40">/month</span>
                   </div>
                   <p className="text-[12px] text-white/40 mt-1">GST inclusive · Cancel anytime</p>
@@ -345,7 +345,7 @@ export default function SubscriptionPage() {
                   className="w-full h-12 rounded-xl bg-[#0B1F14] text-[14px] font-bold text-white hover:bg-[#1A3525] disabled:opacity-60 transition-colors flex items-center justify-center gap-2 shadow-lg shadow-[#0B1F14]/20">
                   {paying
                     ? <><Loader2 className="h-4 w-4 animate-spin" /> Processing…</>
-                    : <><Zap className="h-4 w-4 text-emerald-400" /> Subscribe now · ₹999/month</>
+                    : <><Zap className="h-4 w-4 text-emerald-400" /> Subscribe now · ₹7499/month</>
                   }
                 </button>
 

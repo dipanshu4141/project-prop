@@ -488,7 +488,7 @@ export default function SettingsPage() {
             <div className="flex items-center justify-between">
                 <div>
                 <p className="text-[14px] font-bold text-slate-800">GrowCliento Pro</p>
-                <p className="text-[12px] text-slate-500 mt-0.5">₹999/month · GST inclusive</p>
+                <p className="text-[12px] text-slate-500 mt-0.5">₹7499/month · GST inclusive</p>
                 <p className="text-[11.5px] text-slate-400 mt-1">{subSubtitle}</p>
                 </div>
                 <span className={`text-[11px] font-bold px-2.5 py-1 rounded-lg ${subBadge.color}`}>
