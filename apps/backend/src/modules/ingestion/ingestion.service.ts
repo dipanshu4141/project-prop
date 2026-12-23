@@ -288,7 +288,7 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
             workspaceId: request.workspaceId,
             claimExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
           },
-          update: { groupName },
+          update: { groupName, isPrivate: true, workspaceId: request.workspaceId },
         });
 
         await this.prisma.$transaction(async (tx) => {
@@ -302,6 +302,8 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
             update: { active: true },
           });
         });
+
+          this.catalog.invalidateGroup(groupJid);   // ← add here
 
         this.logger.log(`Private group linked: ${groupJid} (${groupName}) → workspace ${request.workspaceId}`);
       }
