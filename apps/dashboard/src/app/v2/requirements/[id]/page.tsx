@@ -15,7 +15,7 @@ export type CandidateListing = {
   furnishing?: string | null;
   contacts?: string[];
   senderContact?: string | null;
-  message?: { groupName: string | null } | null;
+  message?: { groupName: string | null; rawText: string | null } | null;
   listingAgents?: { agent: { name: string | null; phones: { phone: string }[] } }[];
   isMine?: boolean;
 };
