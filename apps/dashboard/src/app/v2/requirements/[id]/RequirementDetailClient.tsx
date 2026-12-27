@@ -7,9 +7,9 @@ import { apiPost } from '@/lib/api';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
-  ChevronLeft, Phone, MessageCircle, Pencil, X, Lock, MapPin, Users, Link2, Clock,
+    ChevronLeft, Phone, MessageCircle, Pencil, X, Lock, MapPin, Users, Link2, Clock,
   ChevronDown, Zap, MoreHorizontal, BookmarkCheck, CalendarCheck, Handshake,
-  ThumbsDown, Ban, RotateCcw, Check, AlertCircle, Send, type LucideIcon,
+  ThumbsDown, Ban, RotateCcw, Check, AlertCircle, Send, ArrowUpRight, type LucideIcon,
 } from 'lucide-react';
 import { MessageModal } from '@/components/v2/property/MessageModal';
 import type { RequirementDetailData, Candidate, RequirementDetail, CandidateListing } from './page';
@@ -155,9 +155,16 @@ function buildNudgeMessage(c: Candidate, requirement: RequirementDetail): string
 }
 
 /** Opening message to whoever posted the requirement. */
+/** Opening message to whoever posted the requirement. Quotes the original post and asks if it is still active. */
 function buildPosterMessage(r: RequirementDetail): string {
+  const original = (r.message?.rawText ?? '').trim();
+  const quoted = original.length > 500 ? `${original.slice(0, 500)}…` : original;
   const where = r.localities[0] ? ` in ${r.localities[0]}` : '';
-  return `Hi, saw your requirement for ${configLabel(r)}${where}. I have options that fit — shall I share details and photos?`;
+  const intro = original
+    ? 'Hi, I saw your requirement in the group:'
+    : `Hi, I saw your requirement for ${configLabel(r)}${where}.`;
+  const quote = quoted ? `\n\n"${quoted}"\n\n` : '\n\n';
+  return `${intro}${quote}Is this requirement still active? If yes, I'd like to share some matching properties with you.`;
 }
 
 /** Sends a matched listing to the poster. Deliberately excludes the listing realtor's number. */
@@ -420,6 +427,40 @@ function SectionHeader({ title, count, amber = false }: { title: string; count: 
 
 const CARD_SHADOW = 'shadow-[0_1px_2px_rgba(0,0,0,0.04),0_4px_16px_rgba(30,27,75,0.05)]';
 
+function ListingMessageButton({ message, groupName }: { message: string; groupName: string | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        onClick={(e) => { e.stopPropagation(); setOpen(true); }}
+        aria-label="View original message"
+        className="flex h-8 w-8 items-center justify-center rounded-full text-indigo-600 hover:bg-indigo-50"
+      >
+        <MessageCircle className="h-4 w-4" />
+      </button>
+      {open && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/40" onClick={() => setOpen(false)}>
+          <div
+            className="max-h-[70vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white px-4 pt-3 pb-[max(16px,env(safe-area-inset-bottom))]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200" />
+            <div className="mb-3 flex items-center justify-between px-1">
+              <p className="text-[16px] font-semibold text-[#141233]">
+                Original message{groupName ? ` · ${groupName}` : ''}
+              </p>
+              <button onClick={() => setOpen(false)} className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-slate-100">
+                <X className="h-4 w-4 text-slate-400" />
+              </button>
+            </div>
+            <p className="whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-[13.5px] leading-relaxed text-slate-700">{message}</p>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* CANDIDATE CARD (stage: To contact)                                  */
 /* ------------------------------------------------------------------ */
@@ -474,13 +515,19 @@ function CandidateCard({
   return (
     <div className={`rounded-2xl bg-white p-4 ${CARD_SHADOW}`}>
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] font-semibold text-[#141233]">{listingTitle(listing)}</p>
+                <div className="min-w-0 flex-1">
+          <Link
+            href={`/v2/properties/${listing.id}`}
+            className="group inline-flex max-w-full items-center gap-1 text-[15px] font-semibold text-[#141233]"
+          >
+            <span className="truncate">{listingTitle(listing)}</span>
+            <ArrowUpRight className="h-3.5 w-3.5 flex-shrink-0 text-indigo-600 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          </Link>
           <p className="mt-0.5 truncate text-[13px] text-slate-500">{locationLine}</p>
         </div>
         <div className="flex flex-shrink-0 items-center gap-1">
-          {listing.isMine && (
-            <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-semibold text-white">Yours</span>
+          {listing.message?.rawText && (
+            <ListingMessageButton message={listing.message.rawText} groupName={listing.message.groupName ?? null} />
           )}
           <ScoreBadge score={candidate.score} />
           <StatusMenu options={moveOptionsFor('NEW')} onSelect={(s) => onAdvance(candidate.id, s)} />
@@ -575,7 +622,13 @@ function FollowUpCard({
     return (
       <div className={`rounded-2xl bg-white p-4 ${CARD_SHADOW}`}>
         {statusLine}
-        <p className="mt-1 truncate text-[15px] font-semibold text-[#141233]">{listingTitle(listing)}</p>
+        <Link
+          href={`/v2/properties/${listing.id}`}
+          className="group mt-1 inline-flex max-w-full items-center gap-1 text-[15px] font-semibold text-[#141233]"
+        >
+          <span className="truncate">{listingTitle(listing)}</span>
+          <ArrowUpRight className="h-3.5 w-3.5 flex-shrink-0 text-indigo-600 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+        </Link>
         <p className="truncate text-[13px] text-slate-500">{subtitle}</p>
         <p className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-slate-400">
           <Lock className="h-3 w-3" /> Contact details locked on your plan
@@ -589,7 +642,13 @@ function FollowUpCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           {statusLine}
-          <p className="mt-1 truncate text-[15px] font-semibold text-[#141233]">{listingTitle(listing)}</p>
+          <Link
+            href={`/v2/properties/${listing.id}`}
+            className="group mt-1 inline-flex max-w-full items-center gap-1 text-[15px] font-semibold text-[#141233]"
+          >
+            <span className="truncate">{listingTitle(listing)}</span>
+            <ArrowUpRight className="h-3.5 w-3.5 flex-shrink-0 text-indigo-600 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          </Link>
           <p className="truncate text-[13px] text-slate-500">{subtitle}</p>
         </div>
         <div className="flex flex-shrink-0 items-center gap-1">

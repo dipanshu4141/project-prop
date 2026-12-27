@@ -149,7 +149,7 @@ export class MediaService {
 
   // ─── PRESIGNED URL ────────────────────────────────────────
 
-    async requestPresignedUrl(workspaceId: string, dto: RequestPresignedUrlDto) {
+  async requestPresignedUrl(workspaceId: string, dto: RequestPresignedUrlDto) {
     await this.checkQuota(workspaceId, dto.sizeBytes);
 
     // Accepts a catalog id or a legacy listing id.
@@ -172,7 +172,7 @@ export class MediaService {
   // ─── CONFIRM UPLOAD ───────────────────────────────────────
   // Called by frontend AFTER successful PUT to R2
 
-    async confirmUpload(workspaceId: string, userId: string, dto: ConfirmUploadDto) {
+  async confirmUpload(workspaceId: string, userId: string, dto: ConfirmUploadDto) {
     await this.checkQuota(workspaceId, dto.sizeBytes);
 
     const listing = await this.refs.resolveOrThrow(workspaceId, dto.listingId);
@@ -201,7 +201,7 @@ export class MediaService {
 
   // ─── GET LISTING MEDIA ────────────────────────────────────
 
-    async getListingMedia(workspaceId: string, listingId: string) {
+  async getListingMedia(workspaceId: string, listingId: string) {
     const listing = await this.refs.resolveOrThrow(workspaceId, listingId);
 
     const select = {
@@ -255,7 +255,7 @@ export class MediaService {
 
   // ─── COMMUNITY SHARE ──────────────────────────────────────
 
-  async shareToСommunity(workspaceId: string, dto: ShareTocommunityDto) {
+  async shareToCommunity(workspaceId: string, dto: ShareTocommunityDto) {
     const media = await this.prisma.media.findFirst({
       where: { id: dto.mediaId, workspaceId, deletedAt: null },
     });
@@ -271,11 +271,11 @@ export class MediaService {
     if (!canonical) throw new NotFoundException('Canonical property not found');
 
     return this.prisma.media.update({
-        where: { id: dto.mediaId },
-        data: {
-            isShared: !media.isShared,
-            canonicalPropertyId: !media.isShared ? dto.canonicalPropertyId : null,
-        },
+      where: { id: dto.mediaId },
+      data: {
+        isShared: !media.isShared,
+        canonicalPropertyId: !media.isShared ? dto.canonicalPropertyId : null,
+      },
     });
   }
 

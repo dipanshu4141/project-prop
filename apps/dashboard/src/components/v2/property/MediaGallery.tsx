@@ -97,8 +97,9 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
   };
 
   const onFilePick = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setQueue((q) => [...q, ...toQueueItems(Array.from(e.target.files ?? []))]);
+    const items = toQueueItems(Array.from(e.target.files ?? []));
     e.target.value = "";
+    if (items.length) setQueue((q) => [...q, ...items]);
   }, []);
 
   const onDrop = useCallback((e: React.DragEvent) => {

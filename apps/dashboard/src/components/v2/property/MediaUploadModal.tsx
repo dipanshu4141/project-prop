@@ -48,7 +48,14 @@ function mimeToType(mime: string): 'IMAGE' | 'VIDEO' | null {
 function toQueueItems(files: File[]): UploadFile[] {
   return files
     .filter((f) => mimeToType(f.type) !== null)
-    .map((f) => ({ file: f, preview: URL.createObjectURL(f), type: mimeToType(f.type)!, compressed: true, status: 'pending', originalSize: f.size }));
+    .map((f) => ({
+      file: f,
+      preview: URL.createObjectURL(f),
+      type: mimeToType(f.type)!,
+      compressed: true,
+      status: 'pending',
+      originalSize: f.size,
+    }));
 }
 
 export function MediaUploadModal({ listingId, onClose, onDone }: Props) {
@@ -62,19 +69,30 @@ export function MediaUploadModal({ listingId, onClose, onDone }: Props) {
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, uploading]);
 
+  // Read the FileList synchronously. The input is cleared right after, and a
+  // queued state updater would otherwise read an empty list.
   const onFilePick = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setQueue((q) => [...q, ...toQueueItems(Array.from(e.target.files ?? []))]);
+    const items = toQueueItems(Array.from(e.target.files ?? []));
     e.target.value = '';
+    if (items.length) setQueue((q) => [...q, ...items]);
   }, []);
 
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    setQueue((q) => [...q, ...toQueueItems(Array.from(e.dataTransfer.files))]);
+    const items = toQueueItems(Array.from(e.dataTransfer.files));
+    if (items.length) setQueue((q) => [...q, ...items]);
   }, []);
 
   const toggleCompressed = (idx: number) =>
     setQueue((q) => q.map((item, i) => (i === idx ? { ...item, compressed: !item.compressed } : item)));
-  const removeFromQueue = (idx: number) => setQueue((q) => q.filter((_, i) => i !== idx));
+
+  const removeFromQueue = (idx: number) => {
+    setQueue((q) => {
+      const target = q[idx];
+      if (target) URL.revokeObjectURL(target.preview);
+      return q.filter((_, i) => i !== idx);
+    });
+  };
 
   const uploadAll = async () => {
     if (uploading) return;

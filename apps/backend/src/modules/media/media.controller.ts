@@ -76,6 +76,6 @@ export class MediaController {
     @CurrentUser() user: JwtPayload,
     @Body() dto: ShareTocommunityDto,
   ) {
-    return this.mediaService.shareToСommunity(user.workspaceId, dto);
+      return this.mediaService.shareToCommunity(user.workspaceId, dto);
   }
 }

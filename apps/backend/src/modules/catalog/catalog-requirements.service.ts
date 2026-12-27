@@ -24,7 +24,7 @@ const MATCH_LISTING_SELECT = {
   id: true, visibility: true, ownerWorkspaceId: true, canonicalPropertyId: true,
   bhk: true, propertySubType: true, area: true, location: true, price: true, listingType: true,
   areaSqft: true, furnishing: true, contacts: true, senderContact: true, firmName: true, contactPeople: true, chainPolicy: true,
-  sources: { orderBy: { lastSeenAt: 'desc' as const }, take: 1, select: { group: { select: { groupName: true } } } },
+  sources: { orderBy: { lastSeenAt: 'desc' as const }, take: 1, select: { messageId: true, group: { select: { groupName: true } } } },
 } as const;
 
 const DETAIL_LISTING_SELECT = {
@@ -194,7 +194,14 @@ export class CatalogRequirementsService {
       },
     });
     const mine = await this.myListingIds(ws, matches.map((m) => m.listingId));
-    const candidates = matches.map((m) => this.toCandidate(m, mine));
+    const msgIds = matches
+      .map((m: any) => m.listing.sources?.[0]?.messageId)
+      .filter((x: string | undefined): x is string => !!x);
+    const msgs = msgIds.length
+      ? await this.prisma.message.findMany({ where: { id: { in: msgIds } }, select: { id: true, rawText: true, groupName: true } })
+      : [];
+    const msgById = new Map(msgs.map((x) => [x.id, x]));
+    const candidates = matches.map((m) => this.toCandidate(m, mine, msgById));
 
     const fresh = candidates.filter((c) => c.status === 'NEW');
     const recommended = fresh.slice(0, 4);
@@ -216,10 +223,12 @@ export class CatalogRequirementsService {
     };
   }
 
-  private toCandidate(m: any, mine: Set<string>) {
+    private toCandidate(m: any, mine: Set<string>, msgById: Map<string, { rawText: string; groupName: string | null }>) {
     const f = m.followUps?.[0];
     const l = m.listing;
     const isMine = mine.has(l.id);
+    const src = l.sources?.[0];
+    const msg = src?.messageId ? msgById.get(src.messageId) : undefined;
     return {
       id: m.id,
       score: m.score,
@@ -246,7 +255,7 @@ export class CatalogRequirementsService {
         furnishing: l.furnishing,
         contacts: l.contacts,
         senderContact: l.senderContact,
-        message: { groupName: l.sources?.[0]?.group?.groupName ?? null },
+        message: { groupName: src?.group?.groupName ?? null, rawText: msg?.rawText ?? null },
         listingAgents: agentsFor(l.id, l.contactPeople, l.firmName ?? null).map((agent) => ({ agent })),
       },
     };
