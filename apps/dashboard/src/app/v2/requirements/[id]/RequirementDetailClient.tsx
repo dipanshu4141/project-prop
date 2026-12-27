@@ -18,7 +18,7 @@ import type { RequirementDetailData, Candidate, RequirementDetail, CandidateList
 /* HELPERS                                                             */
 /* ------------------------------------------------------------------ */
 
-function timeAgo(iso?: string | null): string {
+export function timeAgo(iso?: string | null): string {
   if (!iso) return '—';
   const diff  = Date.now() - new Date(iso).getTime();
   const mins  = Math.floor(diff / 60000);
@@ -101,7 +101,7 @@ function formatListingPrice(price: string | null, listingType: string | null): s
   return `₹${n.toLocaleString('en-IN')}`;
 }
 
-function getListingPhone(listing: CandidateListing): string | null {
+export function getListingPhone(listing: CandidateListing): string | null {
   const agentPhone = listing.listingAgents?.[0]?.agent?.phones?.[0]?.phone;
   if (agentPhone) return agentPhone;
   if (listing.contacts?.length) return listing.contacts[0];
@@ -113,7 +113,7 @@ function getListingAgentName(listing: CandidateListing): string {
   return listing.listingAgents?.[0]?.agent?.name || 'Realtor';
 }
 
-function toDialableDigits(phone: string): string {
+export function toDialableDigits(phone: string): string {
   let digits = phone.replace(/\D/g, '');
   if (digits.length === 10) digits = `91${digits}`;
   return digits;
@@ -124,7 +124,7 @@ function listingTitle(listing: CandidateListing): string {
 }
 
 /** First contact — the original "saw your post" message. */
-function buildFollowUpMessage(listing: CandidateListing, requirement: RequirementDetail): string {
+export function buildFollowUpMessage(listing: CandidateListing, requirement: RequirementDetail): string {
   const config = [listing.bhk, listing.propertySubType].filter(Boolean).join(' ') || 'the property';
   const locality = listing.area || listing.location || 'your area';
   const budget = formatListingPrice(listing.price, listing.listingType);
@@ -184,7 +184,7 @@ const CHAIN_LABEL: Record<string, string> = {
   DIRECT: 'Direct', PLUS_ONE: '+1 OK', NO_PLUS_ONE: 'No +1', UNKNOWN: 'Not stated',
 };
 
-const STATUS_META: Record<string, { label: string; dot: string }> = {
+export const STATUS_META: Record<string, { label: string; dot: string }> = {
   CALL_NO_ANSWER:           { label: 'No answer',                dot: 'bg-amber-400' },
   AWAITING_AVAILABILITY:    { label: 'Awaiting availability',    dot: 'bg-sky-400' },
   AWAITING_MEDIA:           { label: 'Awaiting photos/video',    dot: 'bg-violet-400' },
@@ -195,7 +195,7 @@ const STATUS_META: Record<string, { label: string; dot: string }> = {
   REJECTED_FOR_THIS_CLIENT: { label: 'Not a fit',                dot: 'bg-red-300' },
 };
 
-const OUTCOME_OPTIONS = [
+export const OUTCOME_OPTIONS = [
   { label: 'Not available',            status: 'NOT_AVAILABLE',            outcome: 'not_available',         dot: 'bg-slate-300', toast: 'Marked unavailable' },
   { label: 'Will confirm on WhatsApp', status: 'AWAITING_AVAILABILITY',    outcome: 'will_confirm_whatsapp', dot: 'bg-sky-400',   toast: "Okay — we'll remind you tomorrow" },
   { label: 'Sending photos/video',     status: 'AWAITING_MEDIA',           outcome: 'sending_media',         dot: 'bg-violet-400', toast: "Okay — we'll remind you tomorrow" },
@@ -203,7 +203,7 @@ const OUTCOME_OPTIONS = [
   { label: 'Client rejected',          status: 'REJECTED_FOR_THIS_CLIENT', outcome: 'client_rejected',       dot: 'bg-red-300',   toast: 'Marked not a fit' },
 ];
 
-const MOVE_TOAST: Record<string, string> = {
+export const MOVE_TOAST: Record<string, string> = {
   SHORTLISTED:              'Shortlisted',
   VISIT_SCHEDULED:          'Visit scheduled',
   DEAL:                     'Deal started',
@@ -262,7 +262,7 @@ const OPT_UNAVAILABLE: MenuOption = {
 };
 const OPT_BACK: MenuOption = { status: 'NEW', label: 'Back to matches', icon: RotateCcw };
 
-function moveOptionsFor(status: string): MenuOption[] {
+export function moveOptionsFor(status: string): MenuOption[] {
   switch (status) {
     case 'NEW':
       return [OPT_SHORTLIST, OPT_VISIT, OPT_DEAL, OPT_NOT_FIT];
@@ -281,7 +281,7 @@ function moveOptionsFor(status: string): MenuOption[] {
   }
 }
 
-function StatusMenu({ options, onSelect }: { options: MenuOption[]; onSelect: (status: string) => void }) {
+export function StatusMenu({ options, onSelect }: { options: MenuOption[]; onSelect: (status: string) => void }) {
   const [open, setOpen] = useState(false);
   const [dropUp, setDropUp] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);

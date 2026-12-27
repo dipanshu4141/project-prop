@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ChainRole, ContactChannel, MatchCandidateStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { LocalityService } from '../requirements/locality.service';
@@ -27,6 +27,13 @@ const MATCH_LISTING_SELECT = {
   sources: { orderBy: { lastSeenAt: 'desc' as const }, take: 1, select: { group: { select: { groupName: true } } } },
 } as const;
 
+const DETAIL_LISTING_SELECT = {
+  id: true, visibility: true, ownerWorkspaceId: true,
+  listingType: true, propertySubType: true, bhk: true, city: true, area: true, location: true,
+  price: true, areaSqft: true, furnishing: true, availability: true, urgencyLevel: true,
+  tenantTypes: true, lastSeenAt: true, firmName: true, contactPeople: true,
+} as const;
+
 @Injectable()
 export class CatalogRequirementsService {
   constructor(
@@ -49,7 +56,6 @@ export class CatalogRequirementsService {
   private async resolveId(ws: string, id: string): Promise<string> {
     const direct = await this.prisma.requirement.findFirst({ where: { id, ...this.visReq(ws) }, select: { id: true } });
     if (direct) return direct.id;
-
     throw new NotFoundException('Requirement not found');
   }
 
@@ -116,8 +122,6 @@ export class CatalogRequirementsService {
 
     const minB = Number(q.minBudget);
     const maxB = Number(q.maxBudget);
-    // if (!isNaN(maxB) && q.maxBudget) and.push({ budgetMin: { lte: BigInt(Math.round(maxB * 100)) } });
-    // if (!isNaN(minB) && q.minBudget) and.push({ budgetMax: { gte: BigInt(Math.round(minB * 100)) } });
     if (!isNaN(maxB) && q.maxBudget) and.push({ OR: [{ budgetMin: null }, { budgetMin: { lte: BigInt(Math.round(maxB * 100)) } }] });
     if (!isNaN(minB) && q.minBudget) and.push({ OR: [{ budgetMax: null }, { budgetMax: { gte: BigInt(Math.round(minB * 100)) } }] });
 
@@ -333,8 +337,7 @@ export class CatalogRequirementsService {
     } else if (status === 'NOT_AVAILABLE') {
       data.nextActionAt = null;
       // Closed for me; counts toward the network-wide "gone" signal.
-      if (status === 'NOT_AVAILABLE' && f.status !== 'NOT_AVAILABLE') {
-
+      if (f.status !== 'NOT_AVAILABLE') {
         await this.prisma.listingState.upsert({
           where: { workspaceId_listingId: { workspaceId: ws, listingId: m.listing.id } },
           create: { workspaceId: ws, listingId: m.listing.id, availability: 'CLOSED' },
@@ -345,7 +348,6 @@ export class CatalogRequirementsService {
           data: { unavailableReportedAt: new Date(), unavailableReportCount: { increment: 1 } },
         });
       }
-
     } else if (status === 'DEAL') {
       data.nextActionAt = null;
       const isMine = (await this.myListingIds(ws, [m.listing.id])).has(m.listing.id);
@@ -383,6 +385,8 @@ export class CatalogRequirementsService {
               listing: { select: { bhk: true, propertySubType: true, area: true } },
             },
           },
+          notes: true,
+          attemptCount: true,
         },
       }),
       this.prisma.matchFollowUp.count({ where }),
@@ -395,6 +399,8 @@ export class CatalogRequirementsService {
         requirementId: r.match.requirementId,
         requirement: r.match.requirement,
         listing: r.match.listing,
+        notes: r.notes,
+        attemptCount: r.attemptCount,
       })),
       total,
     };
@@ -432,8 +438,9 @@ export class CatalogRequirementsService {
     };
   }
 
+  /* ── matches contacted (list + calendar) ──────────────────── */
 
-    async contacted(ws: string, from: Date, to: Date) {
+  async contacted(ws: string, from: Date, to: Date) {
     const where: Prisma.MatchFollowUpWhereInput = {
       workspaceId: ws,
       attempts: { some: { at: { gte: from, lt: to } } },
@@ -443,7 +450,7 @@ export class CatalogRequirementsService {
       this.prisma.matchFollowUp.findMany({
         where,
         orderBy: { lastContactedAt: 'desc' },
-        take: 200,
+        take: 1000,
         select: {
           id: true, status: true, lastContactedAt: true, nextActionAt: true, notes: true,
           attempts: { where: { at: { gte: from, lt: to } }, orderBy: { at: 'desc' }, select: { channel: true, at: true, outcome: true } },
@@ -459,5 +466,85 @@ export class CatalogRequirementsService {
       this.prisma.matchFollowUp.count({ where }),
     ]);
     return { items: rows, total };
+  }
+
+  /* ── single match (detail page) ───────────────────────────── */
+
+  async matchDetail(ws: string, matchId: string) {
+    const m = await this.prisma.match.findFirst({
+      where: { id: matchId, requirement: this.visReq(ws), listing: this.visListing(ws) },
+      include: {
+        requirement: true,
+        listing: { select: DETAIL_LISTING_SELECT },
+        followUps: {
+          where: { workspaceId: ws },
+          take: 1,
+          select: { status: true, lastContactedAt: true, nextActionAt: true, notes: true, attemptCount: true },
+        },
+      },
+    });
+    if (!m) throw new NotFoundException('Match not found');
+
+    const l = m.listing;
+    const r = m.requirement;
+    const f = m.followUps[0];
+    const isMine = (await this.myListingIds(ws, [l.id])).has(l.id);
+    const agents = agentsFor(l.id, l.contactPeople, l.firmName ?? null);
+
+    return {
+      match: {
+        id: m.id,
+        score: m.score,
+        status: f?.status ?? 'NEW',
+        lastContactedAt: f?.lastContactedAt ?? null,
+        nextActionAt: f?.nextActionAt ?? null,
+        notes: f?.notes ?? null,
+        attemptCount: f?.attemptCount ?? 0,
+      },
+      requirement: {
+        id: r.id,
+        transactionType: r.transactionType,
+        propertyType: r.propertyType,
+        propertySubType: r.propertySubType,
+        bhkMin: r.bhkMin,
+        bhkMax: r.bhkMax,
+        budgetMin: r.budgetMin != null ? r.budgetMin.toString() : null,
+        budgetMax: r.budgetMax != null ? r.budgetMax.toString() : null,
+        budgetConfidence: r.budgetConfidence,
+        localities: r.localities,
+        furnishing: r.furnishing,
+        urgency: r.urgency,
+        constraints: r.constraints,
+        clientProfile: r.clientProfile,
+        chainPolicy: r.chainPolicy,
+        status: r.status,
+        postCount: r.postCount,
+        lastSeenAt: r.lastSeenAt,
+        phones: r.phones,
+        matchesMyInventory: isMine,
+        matchedScore: m.score,
+        matchedLocked: false,
+      },
+      property: {
+        id: l.id,
+        refCode: refCodeFor(l.id),
+        listingType: l.listingType,
+        propertySubType: l.propertySubType,
+        bhk: l.bhk,
+        area: l.area,
+        city: l.city,
+        location: l.location,
+        areaSqft: l.areaSqft,
+        price: l.price != null ? l.price.toString() : null,
+        availability: l.availability,
+        urgencyLevel: l.urgencyLevel,
+        agentName: agents[0]?.name ?? null,
+        agents,
+        furnishing: l.furnishing,
+        tenantTypes: l.tenantTypes,
+        isPrivate: l.visibility === 'PRIVATE',
+        lastSeenAt: l.lastSeenAt,
+      },
+    };
   }
 }

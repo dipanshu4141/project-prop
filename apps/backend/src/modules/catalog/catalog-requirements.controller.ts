@@ -22,10 +22,24 @@ export class CatalogRequirementsController {
     return this.svc.due(user.workspaceId);
   }
 
-   @Get('contacted')
-  contacted(@CurrentUser() user: JwtPayload, @Query('month') month?: string) {
-    const { from, to } = monthRange(month);
-    return this.svc.contacted(user.workspaceId, from, to);
+  @Get('contacted')
+  contacted(
+    @CurrentUser() user: JwtPayload,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const fallback = monthRange();
+    const f = from ? new Date(from) : fallback.from;
+    const t = to ? new Date(to) : fallback.to;
+    const MAX_RANGE_MS = 400 * 86_400_000;
+    const valid =
+      !isNaN(f.getTime()) && !isNaN(t.getTime()) && t > f && t.getTime() - f.getTime() <= MAX_RANGE_MS;
+    return this.svc.contacted(user.workspaceId, valid ? f : fallback.from, valid ? t : fallback.to);
+  }
+
+    @Get('matches/:matchId')
+  matchDetail(@CurrentUser() user: JwtPayload, @Param('matchId') matchId: string) {
+    return this.svc.matchDetail(user.workspaceId, matchId);
   }
 
   @Get('for-listing/:listingId')
