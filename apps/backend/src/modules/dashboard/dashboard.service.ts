@@ -2,14 +2,16 @@
 
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { monthRange } from '../../common/month-range';
 
 @Injectable()
 export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getStats(workspaceId: string) {
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    // IST month boundaries — same definition the matches list uses.
+    const { from, to } = monthRange();
+    const inMonth = { gte: from, lt: to };
 
     const [
       totalClients,
@@ -30,7 +32,7 @@ export class DashboardService {
 
       this.prisma.listing.count({
         where: {
-          firstSeenAt: { gte: startOfMonth },
+          firstSeenAt: inMonth,
           OR: [
             { ownerWorkspaceId: workspaceId },
             { visibility: 'PUBLIC', sources: { some: { group: { subscriptions: { some: { workspaceId, active: true } } } } } },
@@ -43,14 +45,14 @@ export class DashboardService {
       }),
 
       this.prisma.propertyDeal.findMany({
-        where: { chain: { some: { workspaceId } }, status: 'COMPLETED', completedAt: { gte: startOfMonth } },
+        where: { chain: { some: { workspaceId } }, status: 'COMPLETED', completedAt: inMonth },
         select: { totalCommission: true },
       }),
 
       // ── Proof-of-value numbers ──
       this.prisma.requirement.count({
         where: {
-          firstSeenAt: { gte: startOfMonth },
+          firstSeenAt: inMonth,
           OR: [
             { ownerWorkspaceId: workspaceId },
             { visibility: 'PUBLIC', sources: { some: { group: { subscriptions: { some: { workspaceId, active: true } } } } } },
@@ -58,11 +60,14 @@ export class DashboardService {
         },
       }),
 
-      // Distinct matches contacted (not raw taps — call + WhatsApp on one listing counts once)
-      this.prisma.matchFollowUp.count({ where: { workspaceId, lastContactedAt: { gte: startOfMonth } } }),
+      // Matches contacted this month = matches with at least one logged attempt (call/WhatsApp).
+      // Same definition as GET /catalog/requirements/contacted.
+      this.prisma.matchFollowUp.count({
+        where: { workspaceId, attempts: { some: { at: inMonth } } },
+      }),
 
       this.prisma.propertyDeal.count({
-        where: { chain: { some: { workspaceId } }, initiatedAt: { gte: startOfMonth } },
+        where: { chain: { some: { workspaceId } }, initiatedAt: inMonth },
       }),
     ]);
 

@@ -116,8 +116,10 @@ export class CatalogRequirementsService {
 
     const minB = Number(q.minBudget);
     const maxB = Number(q.maxBudget);
-    if (!isNaN(maxB) && q.maxBudget) and.push({ budgetMin: { lte: BigInt(Math.round(maxB * 100)) } });
-    if (!isNaN(minB) && q.minBudget) and.push({ budgetMax: { gte: BigInt(Math.round(minB * 100)) } });
+    // if (!isNaN(maxB) && q.maxBudget) and.push({ budgetMin: { lte: BigInt(Math.round(maxB * 100)) } });
+    // if (!isNaN(minB) && q.minBudget) and.push({ budgetMax: { gte: BigInt(Math.round(minB * 100)) } });
+    if (!isNaN(maxB) && q.maxBudget) and.push({ OR: [{ budgetMin: null }, { budgetMin: { lte: BigInt(Math.round(maxB * 100)) } }] });
+    if (!isNaN(minB) && q.minBudget) and.push({ OR: [{ budgetMax: null }, { budgetMax: { gte: BigInt(Math.round(minB * 100)) } }] });
 
     const page = Math.max(1, Number(q.page) || 1);
     const limit = Math.min(50, Math.max(1, Number(q.limit) || 20));
@@ -331,15 +333,18 @@ export class CatalogRequirementsService {
     } else if (status === 'NOT_AVAILABLE') {
       data.nextActionAt = null;
       // Closed for me; counts toward the network-wide "gone" signal.
-      await this.prisma.listingState.upsert({
-        where: { workspaceId_listingId: { workspaceId: ws, listingId: m.listing.id } },
-        create: { workspaceId: ws, listingId: m.listing.id, availability: 'CLOSED' },
-        update: { availability: 'CLOSED' },
-      });
-      await this.prisma.canonicalProperty.update({
-        where: { id: m.listing.canonicalPropertyId },
-        data: { unavailableReportedAt: new Date(), unavailableReportCount: { increment: 1 } },
-      });
+      if (status === 'NOT_AVAILABLE' && f.status !== 'NOT_AVAILABLE') {
+
+        await this.prisma.listingState.upsert({
+          where: { workspaceId_listingId: { workspaceId: ws, listingId: m.listing.id } },
+          create: { workspaceId: ws, listingId: m.listing.id, availability: 'CLOSED' },
+          update: { availability: 'CLOSED' },
+        });
+        await this.prisma.canonicalProperty.update({
+          where: { id: m.listing.canonicalPropertyId },
+          data: { unavailableReportedAt: new Date(), unavailableReportCount: { increment: 1 } },
+        });
+      }
 
     } else if (status === 'DEAL') {
       data.nextActionAt = null;
@@ -425,5 +430,34 @@ export class CatalogRequirementsService {
       inProgress:  rows.filter((r) => r.status !== 'NEW' && r.status !== 'REJECTED_FOR_THIS_CLIENT'),
       viewerTier:  'PLUS',
     };
+  }
+
+
+    async contacted(ws: string, from: Date, to: Date) {
+    const where: Prisma.MatchFollowUpWhereInput = {
+      workspaceId: ws,
+      attempts: { some: { at: { gte: from, lt: to } } },
+      match: { requirement: this.visReq(ws), listing: this.visListing(ws) },
+    };
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.matchFollowUp.findMany({
+        where,
+        orderBy: { lastContactedAt: 'desc' },
+        take: 200,
+        select: {
+          id: true, status: true, lastContactedAt: true, nextActionAt: true, notes: true,
+          attempts: { where: { at: { gte: from, lt: to } }, orderBy: { at: 'desc' }, select: { channel: true, at: true, outcome: true } },
+          match: {
+            select: {
+              id: true, score: true, requirementId: true,
+              requirement: { select: { transactionType: true, propertySubType: true, bhkMin: true, bhkMax: true, localities: true } },
+              listing: { select: { bhk: true, propertySubType: true, area: true } },
+            },
+          },
+        },
+      }),
+      this.prisma.matchFollowUp.count({ where }),
+    ]);
+    return { items: rows, total };
   }
 }

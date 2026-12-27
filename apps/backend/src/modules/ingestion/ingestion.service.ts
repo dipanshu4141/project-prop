@@ -399,6 +399,9 @@ export class IngestionService implements OnModuleInit, OnModuleDestroy {
       const cached = await this.prisma.globalMessageCache.findUnique({ where: { hash }, select: { aiResult: true } });
       if (cached) {
         aiResult = cached.aiResult;
+        await this.prisma.globalMessageCache
+          .update({ where: { hash }, data: { hitCount: { increment: 1 } } })
+          .catch(() => {});
       } else {
         const classified = this.preClassifier.classify(msg.rawText);
         if (classified.skip) return this.markProcessed(msg.id, msg.receivedAt, `SKIPPED:${classified.skipReason}`);

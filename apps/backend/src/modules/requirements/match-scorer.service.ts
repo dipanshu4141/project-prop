@@ -72,8 +72,12 @@ function parseBhkNumber(bhk: string | null): number | null {
 }
 
 function scoreMatch(req: ScoreReq, l: ScoreListing, idx: AreaIndex): MatchResult | null {
-  if (req.chainPolicy === 'NO_PLUS_ONE' && l.chainPolicy !== 'DIRECT') return null;
+  // if (req.chainPolicy === 'NO_PLUS_ONE' && l.chainPolicy !== 'DIRECT') return null;
+  if (req.chainPolicy === 'NO_PLUS_ONE' && !['DIRECT', 'NO_PLUS_ONE'].includes(l.chainPolicy)) return null;
   if (!l.area) return null;
+
+  if (req.transactionType !== l.transactionType) return null;
+  if (l.propertyCategory && (req.propertyType === 'COMMERCIAL') !== (l.propertyCategory === 'COMMERCIAL')) return null; 
 
   const lines: ScoreLine[] = [];
   const commercial = req.propertyType === 'COMMERCIAL';

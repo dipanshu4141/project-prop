@@ -824,7 +824,8 @@ export default function DashboardPage() {
         <div className="grid grid-cols-3 gap-2">
           {[
             { label: 'Requirements captured', value: stats.requirementsThisMonth ?? 0, href: '/v2/requirements' },
-            { label: 'Matches contacted',     value: stats.matchesContactedThisMonth ?? 0, href: '/v2/requirements' },
+            // { label: 'Matches contacted',     value: stats.matchesContactedThisMonth ?? 0, href: '/v2/requirements' },
+            { label: 'Matches contacted',     value: stats.matchesContactedThisMonth ?? 0, href: '/v2/matches?period=month' },
             { label: 'Deals started',         value: stats.dealsStartedThisMonth ?? 0, href: '/v2/deals' },
           ].map((m) => (
             <Link key={m.label} href={m.href} className="rounded-xl bg-slate-50 px-3 py-3 text-center hover:bg-slate-100">

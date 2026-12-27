@@ -4,6 +4,7 @@ import { JwtAuthGuard } from '../../auth/guards/auth.guards';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { JwtPayload } from '../../auth/jwt-payload.interface';
 import { CatalogRequirementsService } from './catalog-requirements.service';
+import { monthRange } from '../../common/month-range';
 
 @Controller('catalog/requirements')
 @UseGuards(JwtAuthGuard)
@@ -19,6 +20,12 @@ export class CatalogRequirementsController {
   @Get('due')
   due(@CurrentUser() user: JwtPayload) {
     return this.svc.due(user.workspaceId);
+  }
+
+   @Get('contacted')
+  contacted(@CurrentUser() user: JwtPayload, @Query('month') month?: string) {
+    const { from, to } = monthRange(month);
+    return this.svc.contacted(user.workspaceId, from, to);
   }
 
   @Get('for-listing/:listingId')
