@@ -7,7 +7,8 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import Razorpay = require('razorpay');
 import * as crypto from 'crypto';
 
-const PLAN_AMOUNT = 99900; // ₹999 in paise
+const PLAN_AMOUNT = 750000; // ₹7,500 in paise
+const DAY = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class BillingService {
@@ -79,16 +80,26 @@ export class BillingService {
     });
     if (!user) throw new NotFoundException('User not found');
 
-    // Create Razorpay subscription
+    const now = new Date();
+    const trialUsed =
+      !!sub && (sub.status !== 'TRIALING' || (!!sub.trialEndsAt && sub.trialEndsAt <= now));
+    // First subscription gets 30 free days (or the existing trial end, if still running).
+    const trialEndsAt = trialUsed
+      ? null
+      : sub?.trialEndsAt && sub.trialEndsAt > now
+        ? sub.trialEndsAt
+        : new Date(now.getTime() + 30 * DAY);
+
     const rzpSub = await (this.razorpay.subscriptions as any).create({
       plan_id:         process.env.RAZORPAY_PLAN_ID!,
-      total_count:     120, // 10 years max
+      total_count:     120,
       quantity:        1,
       customer_notify: 1,
-      notes: {
-        workspaceId,
-        userId,
-      },
+      ...(trialEndsAt && {
+        start_at: Math.floor(trialEndsAt.getTime() / 1000),
+        ...(process.env.RAZORPAY_INTRO_OFFER_ID && { offer_id: process.env.RAZORPAY_INTRO_OFFER_ID }),
+      }),
+      notes: { workspaceId, userId },
     });
 
     // Update subscription in DB
@@ -100,12 +111,13 @@ export class BillingService {
         status:   'TRIALING',
         interval: 'MONTHLY',
         gatewaySubscriptionId: rzpSub.id,
-        trialEndsAt: sub?.trialEndsAt ?? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+        trialEndsAt: trialEndsAt ?? new Date(now.getTime() + 30 * DAY),
         seats:    1,
         seatsUsed: 1,
       },
       update: {
         gatewaySubscriptionId: rzpSub.id,
+        ...(trialEndsAt && { trialEndsAt }),
       },
     });
 
@@ -115,7 +127,7 @@ export class BillingService {
       amount:         PLAN_AMOUNT,
       currency:       'INR',
       name:           'GrowCliento Pro',
-      description:    '₹999/month — WhatsApp property management',
+      description:    '₹7,500/month — WhatsApp property management',
       prefill: {
         name:  user.name  ?? '',
         email: user.email ?? '',
@@ -146,13 +158,21 @@ export class BillingService {
     }
 
     // Activate subscription
-   await this.prisma.subscription.update({
-    where: { workspaceId },
-    data: {
-        status:             'ACTIVE',
-        currentPeriodStart: new Date(),
-        currentPeriodEnd:   new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-    },
+    const current = await this.prisma.subscription.findUnique({
+      where:  { workspaceId },
+      select: { trialEndsAt: true },
+    });
+    const inTrial = !!current?.trialEndsAt && current.trialEndsAt > new Date();
+
+    await this.prisma.subscription.update({
+      where: { workspaceId },
+      data: inTrial
+        ? { status: 'TRIALING' }
+        : {
+            status:             'ACTIVE',
+            currentPeriodStart: new Date(),
+            currentPeriodEnd:   new Date(Date.now() + 30 * DAY),
+          },
     });
 
 
@@ -197,7 +217,7 @@ export class BillingService {
         await this.prisma.invoice.create({
           data: {
             workspaceId,
-            amount:   PLAN_AMOUNT,
+            amount:   event.payload?.payment?.entity?.amount ?? PLAN_AMOUNT,
             currency: 'INR',
             status:   'PAID',
             paidAt:   new Date(),

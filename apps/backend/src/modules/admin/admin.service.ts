@@ -120,7 +120,7 @@ export class AdminService {
       params.sortBy === 'plan'    ? { plan:      sortOrder } :
                                     { createdAt: sortOrder };
 
-    // Replace the getWorkspaces $transaction block with two separate calls:
+
     const [rows, total] = await Promise.all([
       this.prisma.workspace.findMany({
         where,
@@ -377,13 +377,13 @@ export class AdminService {
         where: { status: 'ACTIVE' },
       }),
 
-      // Trials ending in the next 7 days
+      // Trials ending in the next 30 days
       this.prisma.subscription.findMany({
         where: {
           status:      'TRIALING',
           trialEndsAt: {
             gte: new Date(),
-            lte: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+            lte: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
           },
         },
         include: {

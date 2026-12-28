@@ -838,7 +838,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* TO — show groups nudge when no listings yet: */}
+      {/* TO — show groups nudge when no listings yet:
       {stats.listingsThisMonth > 0 ? (
         <Link href="/v2/properties">
           <div className="mt-3 flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 hover:bg-emerald-100 transition-colors">
@@ -863,7 +863,7 @@ export default function DashboardPage() {
             <ChevronRight className="h-4 w-4 text-emerald-500 flex-shrink-0" />
           </div>
         </Link>
-      )}
+      )} */}
 
       {/* ── FOLLOW-UPS: stacked mobile → 3-col desktop ── */}
       <div className="mt-4 lg:mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-5">
