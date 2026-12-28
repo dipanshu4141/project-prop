@@ -6,7 +6,7 @@ import {
   CheckCircle2, AlertCircle, Check, EyeOff, ChevronLeft, ChevronRight, Users,
 } from "lucide-react";
 import imageCompression from "browser-image-compression";
-import { useAuth } from "@/context/AuthContext";
+
 
 interface MediaItem {
   id:             string;
@@ -20,6 +20,7 @@ interface MediaItem {
   countedInQuota: boolean;
   createdAt:      string;
   workspaceId:    string;
+  mine: boolean;
 }
 
 interface UploadFile {
@@ -76,9 +77,6 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const touchStartX = useRef(0);
-  const { workspace } = useAuth();
-  const currentWorkspaceId = workspace?.id;
-
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkLoading, setBulkLoading] = useState(false);
@@ -150,7 +148,7 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
         if (!confirmRes.ok) throw new Error("Failed to confirm upload");
 
         const newMedia: MediaItem = await confirmRes.json();
-        setMedia((m) => [...m, newMedia]);
+        setMedia((m) => [...m, { ...newMedia, mine: true }]);
         setQueue((q) => q.map((it, idx) => (idx === i ? { ...it, status: "done" } : it)));
       } catch (err: any) {
         setQueue((q) => q.map((it, idx) => (idx === i ? { ...it, status: "error", error: err.message ?? "Upload failed" } : it)));
@@ -163,7 +161,7 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
 
   function toggleSelect(id: string) {
     const item = media.find((m) => m.id === id);
-    if (!item || item.source !== "BROKER_UPLOAD" || item.workspaceId !== currentWorkspaceId) return;
+    if (!item || item.source !== "BROKER_UPLOAD" || !item.mine) return;
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -194,7 +192,7 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
     setBulkLoading(true);
     const ids = [...selectedIds].filter((id) => {
       const item = media.find((m) => m.id === id);
-      return item && item.isShared !== shared && item.workspaceId === currentWorkspaceId;
+      return item && item.isShared !== shared && item.mine;
     });
     await Promise.all(
       ids.map((id) =>
@@ -212,8 +210,10 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
     exitSelectionMode();
   }
 
-  const uploaded = media.filter((m) => m.source === "BROKER_UPLOAD" && m.workspaceId === currentWorkspaceId);
-  const shared   = media.filter((m) => m.source === "BROKER_UPLOAD" && m.workspaceId !== currentWorkspaceId);
+  const uploaded = media.filter((m) => m.source === "BROKER_UPLOAD" && m.mine);
+  const shared   = media.filter((m) => m.source === "BROKER_UPLOAD" && !m.mine);
+
+
   const ingested = media.filter((m) => m.source === "WHATSAPP_INGESTED");
   const ordered = [...uploaded, ...shared, ...ingested];
   const pendingCount = queue.filter((q) => q.status === "pending").length;
@@ -244,7 +244,7 @@ export function MediaGallery({ listingId, canonicalPropertyId }: Props) {
           selected={selectedIds.has(item.id)}
           onToggleSelect={() => toggleSelect(item.id)}
           onView={() => setLightboxIndex(offset + i)}
-          editable={item.source === "BROKER_UPLOAD" && item.workspaceId === currentWorkspaceId}
+          editable={item.source === "BROKER_UPLOAD" && item.mine}
         />
       ))}
     </div>

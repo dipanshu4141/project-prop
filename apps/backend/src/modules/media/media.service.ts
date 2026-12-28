@@ -226,8 +226,8 @@ export class MediaService {
     });
 
     // Own first, then other realtors' shared media
-    const own = rows.filter((m) => m.workspaceId === workspaceId);
-    const others = rows.filter((m) => m.workspaceId !== workspaceId);
+    const own = rows.filter((m) => m.workspaceId === workspaceId).map((m) => ({ ...m, mine: true }));
+    const others = rows.filter((m) => m.workspaceId !== workspaceId).map((m) => ({ ...m, mine: false }));
     return [...own, ...others];
   }
 
