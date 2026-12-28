@@ -809,10 +809,11 @@ export class AuthService {
     return this.issueTokens(payload, member.workspace, user, member.role, req);
   }
 
-  // ─── GOOGLE AUTH ────────────────────────────────────────────────────
+   // ─── GOOGLE AUTH ────────────────────────────────────────────────────
   async googleAuth(
     profile: { googleId: string; email: string; name: string; avatarUrl: string | null },
     req?: Request,
+    allowCreate = false,
   ): Promise<TokenResponseDto> {
     let user = await this.prisma.user.findFirst({
       where: { OR: [{ googleId: profile.googleId }, { email: profile.email }] },
@@ -829,7 +830,10 @@ export class AuthService {
         });
       }
     } else {
-      // New user via Google — blocked while signups are closed
+      // New account via Google: only from the register page
+      if (!allowCreate) {
+        throw new ForbiddenException('No account found for this Google login. Please sign up first.');
+      }
       this.assertSignupsOpen();
 
       const slug = await this.generateUniqueSlug(profile.name);

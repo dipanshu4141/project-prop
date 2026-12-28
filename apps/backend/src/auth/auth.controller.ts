@@ -2,6 +2,7 @@ import {
   Controller, Post, Get, Body, Req, Res,
   UseGuards, HttpCode, HttpStatus, UnauthorizedException,
   Patch,
+  ForbiddenException,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
@@ -134,18 +135,34 @@ export class AuthController {
   @UseGuards(AuthGuard('google'))
   googleLogin() {}
 
-  @Get('google/callback')
+  @Get('google/register')
+  googleRegister(@Res() res: Response) {
+    res.cookie('google_intent', 'register', { ...COOKIE_OPTS, maxAge: 10 * 60 * 1000 });
+    return res.redirect('/api/auth/google');
+  }
+
+    @Get('google/callback')
   @UseGuards(AuthGuard('google'))
-  async googleCallback(@Req() req: Request & { user: any }, @Res() res: Response) {
-    const result = await this.authService.googleAuth(req.user, req);
+  async googleCallback(@Req() req: Request & { user: any; cookies: any }, @Res() res: Response) {
     const redirectBase = process.env.FRONTEND_URL;
-    const params = new URLSearchParams({
-      access_token:  result.accessToken,
-      refresh_token: result.refreshToken,
-      plan_selected: String(result.planSelected ?? false),
-      is_new_user:   String(result.isNewUser ?? false),
-    });
-    res.redirect(`${redirectBase}/api/auth/google/callback?${params.toString()}`);
+    const allowCreate  = req.cookies?.google_intent === 'register';
+    res.clearCookie('google_intent', COOKIE_OPTS);
+
+    try {
+      const result = await this.authService.googleAuth(req.user, req, allowCreate);
+      const params = new URLSearchParams({
+        access_token:  result.accessToken,
+        refresh_token: result.refreshToken,
+        plan_selected: String(result.planSelected ?? false),
+        is_new_user:   String(result.isNewUser ?? false),
+      });
+      return res.redirect(`${redirectBase}/api/auth/google/callback?${params.toString()}`);
+    } catch (err) {
+      if (err instanceof ForbiddenException) {
+        return res.redirect(`${redirectBase}/login?error=google_no_account`);
+      }
+      throw err;
+    }
   }
 
   @Patch('me')
