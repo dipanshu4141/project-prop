@@ -160,6 +160,7 @@ export default function RequirementsClient() {
     freshness: (searchParams.get('freshness') as RequirementFiltersValue['freshness']) || 'ACTIVE',
     chainPolicy: parseArray(searchParams.get('chainPolicy')),
     region: searchParams.get('region') === 'ALL' ? 'ALL' : 'MUMBAI',
+    search: searchParams.get('search') || undefined,
   }), [searchParams]);
 
   function applyFilters(next: RequirementFiltersValue) {
@@ -177,6 +178,7 @@ export default function RequirementsClient() {
     const cp = serializeArray(next.chainPolicy);
     if (cp) params.set('chainPolicy', cp);
     if (next.region === 'ALL') params.set('region', 'ALL');
+    if (next.search) params.set('search', next.search);
     if (sortKey !== 'default') params.set('sort', sortKey);
     router.push(`?${params.toString()}`);
   }

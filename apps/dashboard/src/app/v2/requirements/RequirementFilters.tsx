@@ -16,6 +16,7 @@ export type RequirementFiltersValue = {
   freshness?: RequirementFreshness;
   chainPolicy?: string[];
   region?: 'MUMBAI' | 'ALL';
+  search?: string;
 };
 
 type Props = {
@@ -77,6 +78,7 @@ function activeCount(v: RequirementFiltersValue): number {
   if (v.minBudget || v.maxBudget) n++;
   n += v.chainPolicy?.length ?? 0;
   if (v.freshness && v.freshness !== 'ACTIVE') n++;
+  if (v.search) n++;
   return n;
 }
 
@@ -183,7 +185,7 @@ export default function RequirementFilters({ value, onChange }: Props) {
     setSheetOpen(false);
   }
   function resetSheet() {
-    setDraft({ locality: value.locality, freshness: 'ACTIVE' });
+    setDraft({ locality: value.locality, search: value.search, freshness: 'ACTIVE' });
   }
   function clearAll() {
     setLocalityInput('');
@@ -228,6 +230,12 @@ export default function RequirementFilters({ value, onChange }: Props) {
   if (value.region === 'ALL') applied.push({
     key: 'region', label: 'All regions',
     remove: () => onChange({ ...value, region: 'MUMBAI' }),
+  });
+
+
+  if (value.search) applied.push({
+    key: 'search', label: `"${value.search}"`,
+    remove: () => onChange({ ...value, search: undefined }),
   });
 
   const badge = activeCount(value);
@@ -324,6 +332,18 @@ export default function RequirementFilters({ value, onChange }: Props) {
 
             {/* Body */}
             <div className="flex-1 divide-y divide-slate-100 overflow-y-auto px-5">
+              <Section title="Search">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={draft.search ?? ''}
+                    onChange={(e) => setD({ search: e.target.value || undefined })}
+                    placeholder="Area, building, client need…"
+                    className={`${INPUT} pl-9`}
+                  />
+                </div>
+              </Section>
+
               <Section title="Region">
                 <Chip active={draft.region !== 'ALL'} onClick={() => setD({ region: draft.region === 'ALL' ? 'MUMBAI' : 'ALL' })}>
                   Greater Mumbai

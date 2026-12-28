@@ -98,6 +98,21 @@ export class CatalogRequirementsService {
     if (q.propertyType) and.push({ propertyType: q.propertyType });
     const chain = parseCsv(q.chainPolicy);
     if (chain.length) and.push({ chainPolicy: { in: chain as any } });
+        const search = String(q.search ?? '').trim();
+    if (search) {
+      const digits = search.replace(/\D/g, '');
+      const canon = await this.locality.normalizeList([search]);
+      and.push({
+        OR: [
+          { city: { contains: search, mode: 'insensitive' } },
+          { localities: { hasSome: [...new Set([search, ...canon])] } },
+          { propertySubType: { contains: search, mode: 'insensitive' } },
+          { clientProfile: { contains: search, mode: 'insensitive' } },
+          { constraints: { has: search } },
+          ...(digits.length === 10 ? [{ phones: { has: digits } }] : []),
+        ],
+      });
+    }
 
     const bhk = parseCsv(q.bhk).map(Number).filter((n) => !isNaN(n));
     if (bhk.length) {

@@ -85,7 +85,7 @@ function compactINR(raw?: string): string {
 function activeCount(v: PropertyFiltersValue): number {
   let n = 0;
   if (v.listingType) n++;
-  if (v.region === "ALL") n++;
+  // if (v.region === "ALL") n++;
   if (v.source && v.source !== "all") n++;
   if (v.propertyCategory) n++;
   n += v.bhk?.length ?? 0;
@@ -198,7 +198,7 @@ export default function PropertyFilters({ value, onChange }: Props) {
   }
 
   function applySheet() {
-    onChange({ ...draft, q: value.q });
+    onChange({ ...draft });
     setSheetOpen(false);
   }
 
@@ -285,6 +285,18 @@ export default function PropertyFilters({ value, onChange }: Props) {
 
             {/* Body */}
             <div className="flex-1 divide-y divide-slate-100 overflow-y-auto px-5">
+              <Section title="Search">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={draft.q ?? ""}
+                    onChange={(e) => setD({ q: e.target.value || undefined })}
+                    placeholder="Area, building…"
+                    className={`${INPUT} pl-9`}
+                  />
+                </div>
+              </Section>
+
               <Section title="Listing type">
                 <Segmented
                   options={[
@@ -297,11 +309,11 @@ export default function PropertyFilters({ value, onChange }: Props) {
                 />
               </Section>
 
-              <Section title="Area">
+              {/* <Section title="Area">
                 <Chip active={draft.region !== "ALL"} onClick={() => setD({ region: draft.region === "ALL" ? "MUMBAI" : "ALL" })}>
                   Greater Mumbai
                 </Chip>
-              </Section>
+              </Section> */}
 
               <Section title="Listings from">
                 <Segmented
