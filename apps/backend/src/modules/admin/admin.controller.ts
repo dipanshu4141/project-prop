@@ -6,6 +6,7 @@ import { Controller, Get, Post, Patch, Param, Query,
   Body, Request,UseGuards, ForbiddenException,
   HttpCode, HttpStatus } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/auth.guards';
+import { AdminFoundingService } from './admin-founding.service';
 
 import { AdminPropertiesService }    from './admin-properties.service';
 import { AdminWorkspacesService }    from './admin-workspaces.service';
@@ -37,6 +38,7 @@ export class AdminController {
     private readonly subscriptions: AdminSubscriptionsService,
     private readonly audit:         AdminAuditService,
     private readonly health:        HealthService,
+    private readonly founding:      AdminFoundingService,
   ) {}
 
   @Get('health')
@@ -202,6 +204,26 @@ export class AdminController {
       fromDate:    q.fromDate,
       toDate:      q.toDate,
     });
+  }
+
+
+    // ── FOUNDING PARTNERS ─────────────────────────────────────────────────────
+
+  @Get('founding')
+  listFounding(@Query('q') q: string, @Request() req: any) {
+    requireAdmin(req);
+    return this.founding.list(q);
+  }
+
+  @Patch('founding/:workspaceId')
+  @HttpCode(HttpStatus.OK)
+  setFounding(
+    @Param('workspaceId') workspaceId: string,
+    @Body() body: { enabled: boolean },
+    @Request() req: any,
+  ) {
+    requireSuperAdmin(req);
+    return this.founding.setFoundingPartner(workspaceId, !!body.enabled, req.user.sub);
   }
 
   @Post('dedup/run')

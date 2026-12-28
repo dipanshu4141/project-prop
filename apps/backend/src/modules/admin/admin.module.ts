@@ -7,6 +7,7 @@ import { AdminSubscriptionsService } from './admin-subscriptions.service';
 import { AdminAuditService }         from './admin-audit.service';
 import { HealthService }             from './health.service';   // ← add
 import { PrismaModule }              from '../../core/prisma/prisma.module';
+import { AdminFoundingService } from './admin-founding.service';
 
 @Module({
   imports:     [PrismaModule],
@@ -18,6 +19,7 @@ import { PrismaModule }              from '../../core/prisma/prisma.module';
     AdminSubscriptionsService,
     AdminAuditService,
     HealthService,   // ← add
+    AdminFoundingService,
   ],
 })
 export class AdminModule {}

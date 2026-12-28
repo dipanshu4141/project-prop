@@ -7,7 +7,7 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import Razorpay = require('razorpay');
 import * as crypto from 'crypto';
 
-const PLAN_AMOUNT = 750000; // ₹7,500 in paise
+const PLAN_AMOUNT = 749900; // ₹7,499 in paise
 const DAY = 24 * 60 * 60 * 1000;
 
 @Injectable()
@@ -34,7 +34,7 @@ export class BillingService {
 
     if (sub.status === 'TRIALING' && sub.trialEndsAt) {
       const daysLeft = Math.ceil(
-        (sub.trialEndsAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24),
+        (sub.trialEndsAt.getTime() - now.getTime()) / DAY,
       );
       return {
         status:      'TRIALING',
@@ -46,19 +46,19 @@ export class BillingService {
 
     if (sub.status === 'ACTIVE') {
       return {
-        status:             'ACTIVE',
-        trialEndsAt:        null,
-        daysLeft:           null,
-        currentPeriodEnd:   sub.currentPeriodEnd,
+        status:                'ACTIVE',
+        trialEndsAt:           null,
+        daysLeft:              null,
+        currentPeriodEnd:      sub.currentPeriodEnd,
         gatewaySubscriptionId: sub.gatewaySubscriptionId,
       };
     }
 
     return {
-      status:    sub.status,
+      status:      sub.status,
       trialEndsAt: sub.trialEndsAt,
-      daysLeft:  0,
-      isExpired: true,
+      daysLeft:    0,
+      isExpired:   true,
     };
   }
 
@@ -73,46 +73,59 @@ export class BillingService {
       throw new BadRequestException('Already subscribed');
     }
 
-    // Get user email for Razorpay customer
     const user = await this.prisma.user.findUnique({
       where:  { id: userId },
       select: { email: true, name: true, phone: true },
     });
     if (!user) throw new NotFoundException('User not found');
 
+    const workspace = await this.prisma.workspace.findUnique({
+      where:  { id: workspaceId },
+      select: { foundingPartner: true },
+    });
+
     const now = new Date();
+
+    // Founding partners pay ₹2,500 at checkout (₹4,999 forever offer). No trial.
+    const isFounding =
+      !!workspace?.foundingPartner && !!process.env.RAZORPAY_FOUNDING_OFFER_ID;
+
     const trialUsed =
       !!sub && (sub.status !== 'TRIALING' || (!!sub.trialEndsAt && sub.trialEndsAt <= now));
+
     // First subscription gets 30 free days (or the existing trial end, if still running).
-    const trialEndsAt = trialUsed
+    const trialEndsAt = isFounding || trialUsed
       ? null
       : sub?.trialEndsAt && sub.trialEndsAt > now
         ? sub.trialEndsAt
         : new Date(now.getTime() + 30 * DAY);
+
+    const offerId = isFounding
+      ? process.env.RAZORPAY_FOUNDING_OFFER_ID
+      : trialEndsAt && process.env.RAZORPAY_INTRO_OFFER_ID
+        ? process.env.RAZORPAY_INTRO_OFFER_ID
+        : undefined;
 
     const rzpSub = await (this.razorpay.subscriptions as any).create({
       plan_id:         process.env.RAZORPAY_PLAN_ID!,
       total_count:     120,
       quantity:        1,
       customer_notify: 1,
-      ...(trialEndsAt && {
-        start_at: Math.floor(trialEndsAt.getTime() / 1000),
-        ...(process.env.RAZORPAY_INTRO_OFFER_ID && { offer_id: process.env.RAZORPAY_INTRO_OFFER_ID }),
-      }),
+      ...(trialEndsAt && { start_at: Math.floor(trialEndsAt.getTime() / 1000) }),
+      ...(offerId && { offer_id: offerId }),
       notes: { workspaceId, userId },
     });
 
-    // Update subscription in DB
     await this.prisma.subscription.upsert({
       where:  { workspaceId },
       create: {
         workspaceId,
-        plan:     'INDIVIDUAL',
-        status:   'TRIALING',
-        interval: 'MONTHLY',
+        plan:      'INDIVIDUAL',
+        status:    'TRIALING',
+        interval:  'MONTHLY',
         gatewaySubscriptionId: rzpSub.id,
-        trialEndsAt: trialEndsAt ?? new Date(now.getTime() + 30 * DAY),
-        seats:    1,
+        trialEndsAt,
+        seats:     1,
         seatsUsed: 1,
       },
       update: {
@@ -127,10 +140,10 @@ export class BillingService {
       amount:         PLAN_AMOUNT,
       currency:       'INR',
       name:           'GrowCliento Pro',
-      description:    '₹7,500/month — WhatsApp property management',
+      description:    '₹7,499/month — WhatsApp property management',
       prefill: {
-        name:  user.name  ?? '',
-        email: user.email ?? '',
+        name:    user.name  ?? '',
+        email:   user.email ?? '',
         contact: user.phone ?? '',
       },
     };
@@ -141,14 +154,13 @@ export class BillingService {
   async verifyPayment(
     workspaceId: string,
     data: {
-      razorpay_payment_id:    string;
+      razorpay_payment_id:      string;
       razorpay_subscription_id: string;
-      razorpay_signature:     string;
+      razorpay_signature:       string;
     },
   ) {
-    // Verify signature
-    const body      = `${data.razorpay_payment_id}|${data.razorpay_subscription_id}`;
-    const expected  = crypto
+    const body     = `${data.razorpay_payment_id}|${data.razorpay_subscription_id}`;
+    const expected = crypto
       .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET!)
       .update(body)
       .digest('hex');
@@ -157,7 +169,6 @@ export class BillingService {
       throw new BadRequestException('Invalid payment signature');
     }
 
-    // Activate subscription
     const current = await this.prisma.subscription.findUnique({
       where:  { workspaceId },
       select: { trialEndsAt: true },
@@ -175,7 +186,6 @@ export class BillingService {
           },
     });
 
-
     await this.prisma.workspace.update({
       where: { id: workspaceId },
       data:  { plan: 'INDIVIDUAL' },
@@ -187,7 +197,6 @@ export class BillingService {
   // ── Razorpay Webhook ─────────────────────────────────────────────────────
 
   async handleWebhook(rawBody: Buffer, signature: string) {
-    // Verify webhook signature
     const expected = crypto
       .createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET!)
       .update(rawBody)
@@ -204,23 +213,21 @@ export class BillingService {
 
     switch (event.event) {
       case 'subscription.charged':
-        // Recurring payment succeeded
         await this.prisma.subscription.update({
           where: { workspaceId },
           data: {
             status:             'ACTIVE',
             currentPeriodStart: new Date(),
-            currentPeriodEnd:   new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+            currentPeriodEnd:   new Date(Date.now() + 30 * DAY),
           },
         });
-        // Record invoice
         await this.prisma.invoice.create({
           data: {
             workspaceId,
-            amount:   event.payload?.payment?.entity?.amount ?? PLAN_AMOUNT,
-            currency: 'INR',
-            status:   'PAID',
-            paidAt:   new Date(),
+            amount:           event.payload?.payment?.entity?.amount ?? PLAN_AMOUNT,
+            currency:         'INR',
+            status:           'PAID',
+            paidAt:           new Date(),
             gatewayPaymentId: event.payload?.payment?.entity?.id,
           },
         });
@@ -239,7 +246,6 @@ export class BillingService {
         break;
 
       case 'subscription.pending':
-        // Payment failed — grace period
         await this.prisma.subscription.update({
           where: { workspaceId },
           data:  { status: 'PAST_DUE' },
@@ -262,7 +268,7 @@ export class BillingService {
 
     await (this.razorpay.subscriptions as any).cancel(
       sub.gatewaySubscriptionId,
-      { cancel_at_cycle_end: 1 }, // cancel at end of billing period
+      { cancel_at_cycle_end: 1 },
     );
 
     await this.prisma.subscription.update({
