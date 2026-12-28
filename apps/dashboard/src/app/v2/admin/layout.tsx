@@ -21,7 +21,7 @@ const ADMIN_NAV = [
   { label: 'Subscriptions', href: '/v2/admin/subscriptions'    },
   { label: 'Audit log',     href: '/v2/admin/audit'            },
   { label: 'Ingestion',     href: '/v2/admin/ingestion'        },
-  { label: 'Founding',      href: '/v2/admin/founding'         },
+  { label: 'Offers',        href: '/v2/admin/offers'           },
 ];
 
 export default function AdminLayout({

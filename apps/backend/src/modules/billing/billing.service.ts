@@ -6,6 +6,7 @@ import {
 import { PrismaService } from '../../core/prisma/prisma.service';
 import Razorpay = require('razorpay');
 import * as crypto from 'crypto';
+import { offerIdFor } from './offers';
 
 const PLAN_AMOUNT = 749900; // ₹7,499 in paise
 const DAY = 24 * 60 * 60 * 1000;
@@ -64,7 +65,7 @@ export class BillingService {
 
   // ── Create Razorpay subscription ─────────────────────────────────────────
 
-  async createSubscription(workspaceId: string, userId: string) {
+    async createSubscription(workspaceId: string, userId: string) {
     const sub = await this.prisma.subscription.findUnique({
       where: { workspaceId },
     });
@@ -81,30 +82,20 @@ export class BillingService {
 
     const workspace = await this.prisma.workspace.findUnique({
       where:  { id: workspaceId },
-      select: { foundingPartner: true },
+      select: { offerKey: true },
     });
+    const offerId = offerIdFor(workspace?.offerKey);
 
     const now = new Date();
-
-    // Founding partners pay ₹2,500 at checkout (₹4,999 forever offer). No trial.
-    const isFounding =
-      !!workspace?.foundingPartner && !!process.env.RAZORPAY_FOUNDING_OFFER_ID;
-
     const trialUsed =
       !!sub && (sub.status !== 'TRIALING' || (!!sub.trialEndsAt && sub.trialEndsAt <= now));
 
     // First subscription gets 30 free days (or the existing trial end, if still running).
-    const trialEndsAt = isFounding || trialUsed
+    const trialEndsAt = trialUsed
       ? null
       : sub?.trialEndsAt && sub.trialEndsAt > now
         ? sub.trialEndsAt
         : new Date(now.getTime() + 30 * DAY);
-
-    const offerId = isFounding
-      ? process.env.RAZORPAY_FOUNDING_OFFER_ID
-      : trialEndsAt && process.env.RAZORPAY_INTRO_OFFER_ID
-        ? process.env.RAZORPAY_INTRO_OFFER_ID
-        : undefined;
 
     const rzpSub = await (this.razorpay.subscriptions as any).create({
       plan_id:         process.env.RAZORPAY_PLAN_ID!,
@@ -124,7 +115,7 @@ export class BillingService {
         status:    'TRIALING',
         interval:  'MONTHLY',
         gatewaySubscriptionId: rzpSub.id,
-        trialEndsAt,
+        trialEndsAt: trialEndsAt ?? new Date(now.getTime() + 30 * DAY),
         seats:     1,
         seatsUsed: 1,
       },

@@ -1,9 +1,18 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { OFFERS, isOfferKey } from '../billing/offers';
 
 @Injectable()
-export class AdminFoundingService {
+export class AdminOffersService {
   constructor(private prisma: PrismaService) {}
+
+  catalog() {
+    return Object.entries(OFFERS).map(([key, o]) => ({
+      key,
+      label: o.label,
+      description: o.description,
+    }));
+  }
 
   async list(q?: string) {
     const search = q?.trim();
@@ -15,7 +24,7 @@ export class AdminFoundingService {
             { members: { some: { user: { email: { contains: search, mode: 'insensitive' as const } } } } },
           ],
         }
-      : { foundingPartner: true };
+      : { offerKey: { not: null } };
 
     const items = await this.prisma.workspace.findMany({
       where,
@@ -25,8 +34,8 @@ export class AdminFoundingService {
         id: true,
         name: true,
         slug: true,
-        foundingPartner: true,
-        foundingPartnerAt: true,
+        offerKey: true,
+        offerActivatedAt: true,
         subscription: { select: { plan: true, status: true } },
         members: {
           where: { role: 'OWNER' },
@@ -40,39 +49,43 @@ export class AdminFoundingService {
       id: w.id,
       name: w.name,
       slug: w.slug,
-      foundingPartner: w.foundingPartner,
-      foundingPartnerAt: w.foundingPartnerAt,
+      offerKey: w.offerKey,
+      offerActivatedAt: w.offerActivatedAt,
       ownerEmail: w.members[0]?.user.email ?? null,
       plan: w.subscription?.plan ?? null,
       status: w.subscription?.status ?? null,
     }));
   }
 
-  async setFoundingPartner(workspaceId: string, enabled: boolean, actorId: string) {
+  async setOffer(workspaceId: string, offerKey: string | null, actorId: string) {
+    if (offerKey !== null && !isOfferKey(offerKey)) {
+      throw new BadRequestException('Unknown offer');
+    }
+
     const before = await this.prisma.workspace.findUnique({
       where: { id: workspaceId },
-      select: { foundingPartner: true },
+      select: { offerKey: true },
     });
     if (!before) throw new NotFoundException('Workspace not found');
 
     const updated = await this.prisma.workspace.update({
       where: { id: workspaceId },
       data: {
-        foundingPartner: enabled,
-        foundingPartnerAt: enabled ? new Date() : null,
+        offerKey,
+        offerActivatedAt: offerKey ? new Date() : null,
       },
-      select: { id: true, foundingPartner: true },
+      select: { id: true, offerKey: true, offerActivatedAt: true },
     });
 
     await this.prisma.auditLog.create({
       data: {
         userId: actorId,
         workspaceId,
-        action: enabled ? 'FOUNDING_PARTNER_ENABLED' : 'FOUNDING_PARTNER_DISABLED',
+        action: offerKey ? 'OFFER_ACTIVATED' : 'OFFER_REMOVED',
         entity: 'Workspace',
         entityId: workspaceId,
-        before: { foundingPartner: before.foundingPartner },
-        after: { foundingPartner: enabled },
+        before: { offerKey: before.offerKey },
+        after: { offerKey },
       },
     });
 

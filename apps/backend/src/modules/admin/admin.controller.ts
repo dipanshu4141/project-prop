@@ -6,7 +6,7 @@ import { Controller, Get, Post, Patch, Param, Query,
   Body, Request,UseGuards, ForbiddenException,
   HttpCode, HttpStatus } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/auth.guards';
-import { AdminFoundingService } from './admin-founding.service';
+import { AdminOffersService } from './admin-offers.service';
 
 import { AdminPropertiesService }    from './admin-properties.service';
 import { AdminWorkspacesService }    from './admin-workspaces.service';
@@ -38,7 +38,7 @@ export class AdminController {
     private readonly subscriptions: AdminSubscriptionsService,
     private readonly audit:         AdminAuditService,
     private readonly health:        HealthService,
-    private readonly founding:      AdminFoundingService,
+    private readonly offers:        AdminOffersService,
   ) {}
 
   @Get('health')
@@ -207,23 +207,29 @@ export class AdminController {
   }
 
 
-    // ── FOUNDING PARTNERS ─────────────────────────────────────────────────────
+    // ── OFFERS ────────────────────────────────────────────────────────────────
 
-  @Get('founding')
-  listFounding(@Query('q') q: string, @Request() req: any) {
+  @Get('offers/catalog')
+  offerCatalog(@Request() req: any) {
     requireAdmin(req);
-    return this.founding.list(q);
+    return this.offers.catalog();
   }
 
-  @Patch('founding/:workspaceId')
+  @Get('offers')
+  listOffers(@Query('q') q: string, @Request() req: any) {
+    requireAdmin(req);
+    return this.offers.list(q);
+  }
+
+  @Patch('offers/:workspaceId')
   @HttpCode(HttpStatus.OK)
-  setFounding(
+  setOffer(
     @Param('workspaceId') workspaceId: string,
-    @Body() body: { enabled: boolean },
+    @Body() body: { offerKey: string | null },
     @Request() req: any,
   ) {
     requireSuperAdmin(req);
-    return this.founding.setFoundingPartner(workspaceId, !!body.enabled, req.user.sub);
+    return this.offers.setOffer(workspaceId, body.offerKey ?? null, req.user.sub);
   }
 
   @Post('dedup/run')

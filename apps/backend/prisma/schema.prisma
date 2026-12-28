@@ -248,8 +248,8 @@ model Workspace {
 
   planSelected    Boolean   @default(false)
 
-  foundingPartner    Boolean   @default(false)
-  foundingPartnerAt  DateTime?
+  offerKey           String?
+  offerActivatedAt   DateTime?
 
   createdAt DateTime      @default(now())
   updatedAt DateTime      @updatedAt
