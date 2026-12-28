@@ -814,14 +814,12 @@
 
 
 
-
-
 'use client';
 
 // apps/dashboard/src/components/v2/property/ShareMultiplePropertiesModal.tsx
 
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { X, Share2, Check, Link2, Loader2 } from 'lucide-react';
+import { X, Share2, Check, Link2, Loader2, Search } from 'lucide-react';
 import { buildWhatsAppMessageForMultiple, type MessageProperty, type MessageSender } from '@/utils/buildWhatsAppMessage';
 import { apiGet, apiPost } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
@@ -832,6 +830,8 @@ type Property = { id: string; [key: string]: any };
 type TeamMember = { id: string; name: string; phone: string; isSelf?: boolean };
 
 type ShareTokenResponse = { url: string; expiresAt: string; clientId: string; isNew: boolean };
+
+type ClientOption = { id: string; name: string | null; phone: string };
 
 const INPUT =
   'h-11 w-full rounded-xl bg-slate-50 px-3 text-[14px] text-slate-800 placeholder:text-slate-400 ring-1 ring-inset ring-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-400';
@@ -864,6 +864,12 @@ export function ShareMultiplePropertiesModal({
 
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
+  const [clientId, setClientId] = useState<string | null>(null);
+
+  const [query, setQuery] = useState('');
+  const [clientOptions, setClientOptions] = useState<ClientOption[]>([]);
+  const [clientsLoading, setClientsLoading] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [linkLoading, setLinkLoading] = useState(false);
@@ -892,6 +898,35 @@ export function ShareMultiplePropertiesModal({
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose, loading]);
+
+  // Client search: runs 250ms after the user stops typing
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) {
+      setClientOptions([]);
+      setClientsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      setClientsLoading(true);
+      try {
+        const data = await apiGet<{ items?: ClientOption[]; data?: ClientOption[] } | ClientOption[]>(
+          `/clients?search=${encodeURIComponent(q)}&limit=8`,
+        );
+        const list = Array.isArray(data) ? data : (data.items ?? data.data ?? []);
+        if (!cancelled) setClientOptions(list);
+      } catch {
+        if (!cancelled) setClientOptions([]);
+      } finally {
+        if (!cancelled) setClientsLoading(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [query]);
 
   useEffect(() => {
     let cancelled = false;
@@ -971,6 +1006,30 @@ export function ShareMultiplePropertiesModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientPhone, clientName]);
 
+  function pickClient(name: string | null, phone: string, id: string | null = null) {
+    setClientName(name ?? '');
+    setClientPhone(phone);
+    setClientId(id);
+    setQuery('');
+    setClientOptions([]);
+    setPickerOpen(false);
+  }
+
+  function clearClient() {
+    setClientName('');
+    setClientPhone('');
+    setClientId(null);
+    setShareUrl(null);
+    setLinkClientId(null);
+    setQuery('');
+    setClientOptions([]);
+    setPickerOpen(true);
+  }
+
+  const typedIsPhone = isValidPhone(query);
+  const typedPhone10 = localPhone(query);
+  const showNewRow = typedIsPhone && !clientOptions.some((c) => localPhone(c.phone) === typedPhone10);
+
   const toggleTeam = (id: string) =>
     setSelectedTeamIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
@@ -1018,7 +1077,7 @@ export function ShareMultiplePropertiesModal({
           apiPost(`/properties/${p.id}/share`, {
             clientName,
             clientPhone: phone10,
-            clientId: linkClientId,
+            clientId: clientId ?? linkClientId,
             teamMemberIds: selectedTeamIds,
             platform: 'WHATSAPP',
           }).catch(() => null),
@@ -1069,27 +1128,93 @@ export function ShareMultiplePropertiesModal({
           {/* Client */}
           <div className="space-y-2.5">
             <p className="text-[14px] font-semibold text-[#0B1F14]">Client</p>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <input type="text" placeholder="Name (optional)" value={clientName} onChange={(e) => setClientName(e.target.value)} className={INPUT} />
-              <div className="relative">
+
+            {clientPhone ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-3.5 py-3 ring-1 ring-inset ring-emerald-200">
+                  <div className="min-w-0">
+                    <p className="truncate text-[14px] font-semibold text-[#0B1F14]">{clientName || 'No name'}</p>
+                    <p className="text-[12px] text-slate-600">{localPhone(clientPhone)}</p>
+                  </div>
+                  <div className="ml-3 flex flex-shrink-0 items-center gap-2">
+                    {linkLoading && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+                    {!linkLoading && shareUrl && <Link2 className="h-4 w-4 text-emerald-600" />}
+                    <button onClick={clearClient} className="text-[13px] font-semibold text-emerald-700">Change</button>
+                  </div>
+                </div>
                 <input
-                  type="tel"
-                  inputMode="tel"
-                  placeholder="Phone number *"
-                  value={clientPhone}
-                  onChange={(e) => setClientPhone(e.target.value)}
-                  className={`${INPUT} pr-9`}
+                  type="text"
+                  placeholder="Name (optional)"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  className={INPUT}
                 />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
-                  {linkLoading && isValidPhone(clientPhone) && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
-                  {!linkLoading && shareUrl && <Link2 className="h-4 w-4 text-emerald-600" />}
-                </span>
               </div>
-            </div>
+            ) : (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  inputMode="search"
+                  placeholder="Search by name or type phone number"
+                  value={query}
+                  onFocus={() => setPickerOpen(true)}
+                  onBlur={() => setPickerOpen(false)}
+                  onChange={(e) => { setQuery(e.target.value); setPickerOpen(true); }}
+                  className={`${INPUT} pl-9`}
+                />
+
+                {pickerOpen && query.trim() && (
+                  <div className="absolute left-0 right-0 z-10 mt-1.5 max-h-[240px] overflow-y-auto rounded-2xl bg-white shadow-xl ring-1 ring-slate-200">
+                    {clientsLoading && (
+                      <div className="flex items-center gap-2 px-3.5 py-3 text-[12px] text-slate-500">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Searching…
+                      </div>
+                    )}
+
+                    {clientOptions.map((c) => (
+                      <button
+                        key={c.id}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => pickClient(c.name, c.phone, c.id)}
+                        className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left hover:bg-slate-50 active:bg-slate-100"
+                      >
+                        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-[12px] font-bold text-slate-600">
+                          {memberInitials(c.name || c.phone || '?')}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[14px] font-medium text-[#0B1F14]">{c.name || 'No name'}</p>
+                          <p className="truncate text-[12px] text-slate-500">{localPhone(c.phone)}</p>
+                        </div>
+                      </button>
+                    ))}
+
+                    {showNewRow && (
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => pickClient(null, query)}
+                        className="flex w-full items-center gap-3 border-t border-slate-100 px-3.5 py-2.5 text-left hover:bg-slate-50 active:bg-slate-100"
+                      >
+                        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-emerald-50 text-[16px] font-bold text-emerald-700">+</span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[14px] font-medium text-[#0B1F14]">Use {localPhone(query)} as new client</p>
+                          <p className="text-[12px] text-slate-500">Add a name after selecting</p>
+                        </div>
+                      </button>
+                    )}
+
+                    {!clientsLoading && clientOptions.length === 0 && !showNewRow && (
+                      <p className="px-3.5 py-3 text-[12px] text-slate-500">No clients found</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             <p className="min-h-[16px] text-[12px]">
-              {linkLoading && isValidPhone(clientPhone) && <span className="text-slate-500">Creating client portal link…</span>}
-              {!linkLoading && shareUrl && <span className="text-emerald-700">Portal link will be included in the message</span>}
-              {!linkLoading && !shareUrl && isValidPhone(clientPhone) && <span className="text-slate-500">Couldn&apos;t create a portal link — message will still send</span>}
+              {clientPhone && linkLoading && <span className="text-slate-500">Creating client portal link…</span>}
+              {clientPhone && !linkLoading && shareUrl && <span className="text-emerald-700">Portal link will be included in the message</span>}
+              {clientPhone && !linkLoading && !shareUrl && <span className="text-slate-500">Couldn&apos;t create a portal link — message will still send</span>}
             </p>
           </div>
 

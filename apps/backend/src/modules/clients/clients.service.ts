@@ -20,6 +20,27 @@ export class ClientsService {
     private refs:    ListingRefService,
   ) {}
 
+    async listClients(workspaceId: string, search: string, limit: number) {
+    if (!search) return [];
+    const digits = search.replace(/\D/g, '').slice(-10);
+    const rows = await this.prisma.client.findMany({
+      where: {
+        workspaceId,
+        OR: [
+          { name: { contains: search, mode: 'insensitive' } },
+          ...(digits.length >= 3 ? [{ phones: { some: { phone: { contains: digits } } } }] : []),
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        phones: { select: { phone: true }, orderBy: { primary: 'desc' }, take: 1 },
+      },
+      take: limit,
+    });
+    return rows.map((c) => ({ id: c.id, name: c.name, phone: c.phones[0]?.phone ?? '' }));
+  }
+
   // ── Role helpers ────────────────────────────────────────────────────────────
 
   private clientScopeWhere(ctx: CallerContext) {

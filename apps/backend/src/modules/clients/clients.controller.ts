@@ -5,6 +5,7 @@ import {
   Post,
   Body,
   Patch,
+  Query,
   UseGuards,
   HttpCode,
   HttpStatus,
@@ -89,6 +90,20 @@ export class ClientsController {
     @Body() body: { phone: string; name?: string },
   ) {
     return this.clientsService.getOrCreateClient(this.ctx(user), body.phone, body.name);
+  }
+
+
+  @Get()
+  listClients(
+    @CurrentUser() user: JwtPayload,
+    @Query('search') search?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.clientsService.listClients(
+      user.workspaceId,
+      (search ?? '').trim(),
+      Math.min(Number(limit) || 8, 50),
+    );
   }
 
   @Get(':id')
