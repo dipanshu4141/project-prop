@@ -644,18 +644,18 @@ export class AuthService {
   // SIGNUP KILL SWITCH — set SIGNUPS_ENABLED=true to allow new accounts
   // ─────────────────────────────────────────────────────────────
 
-  private assertSignupsOpen(): void {
-    if (process.env.SIGNUPS_ENABLED !== 'true') {
-      throw new ForbiddenException('New signups are temporarily closed');
-    }
-  }
+  // private assertSignupsOpen(): void {
+  //   if (process.env.SIGNUPS_ENABLED !== 'true') {
+  //     throw new ForbiddenException('New signups are temporarily closed');
+  //   }
+  // }
 
   // ─────────────────────────────────────────────────────────────
   // REGISTER
   // ─────────────────────────────────────────────────────────────
 
   async register(dto: RegisterDto, req?: Request): Promise<TokenResponseDto> {
-    this.assertSignupsOpen();
+    // this.assertSignupsOpen();
 
     const existing = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase() },
@@ -809,11 +809,10 @@ export class AuthService {
     return this.issueTokens(payload, member.workspace, user, member.role, req);
   }
 
-   // ─── GOOGLE AUTH ────────────────────────────────────────────────────
+     // ─── GOOGLE AUTH ────────────────────────────────────────────────────
   async googleAuth(
     profile: { googleId: string; email: string; name: string; avatarUrl: string | null },
     req?: Request,
-    allowCreate = false,
   ): Promise<TokenResponseDto> {
     let user = await this.prisma.user.findFirst({
       where: { OR: [{ googleId: profile.googleId }, { email: profile.email }] },
@@ -830,12 +829,7 @@ export class AuthService {
         });
       }
     } else {
-      // New account via Google: only from the register page
-      if (!allowCreate) {
-        throw new ForbiddenException('No account found for this Google login. Please sign up first.');
-      }
-      this.assertSignupsOpen();
-
+      // New user via Google — create account + workspace
       const slug = await this.generateUniqueSlug(profile.name);
       user = await this.prisma.$transaction(async (tx) => {
         const u = await tx.user.create({
@@ -1099,7 +1093,7 @@ export class AuthService {
     },
     req: Request,
   ) {
-    this.assertSignupsOpen();
+    // this.assertSignupsOpen();
 
     // 1. Validate the invite token first — fail fast if it's bad
     const invite = await this.prisma.workspaceInvite.findUnique({

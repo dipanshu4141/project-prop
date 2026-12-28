@@ -143,28 +143,19 @@ export class AuthController {
 
     @Get('google/callback')
   @UseGuards(AuthGuard('google'))
-  async googleCallback(@Req() req: Request & { user: any; cookies: any }, @Res() res: Response) {
+  async googleCallback(@Req() req: Request & { user: any }, @Res() res: Response) {
+    const result = await this.authService.googleAuth(req.user, req);
     const redirectBase = process.env.FRONTEND_URL;
-    const allowCreate  = req.cookies?.google_intent === 'register';
-    res.clearCookie('google_intent', COOKIE_OPTS);
-
-    try {
-      const result = await this.authService.googleAuth(req.user, req, allowCreate);
-      const params = new URLSearchParams({
-        access_token:  result.accessToken,
-        refresh_token: result.refreshToken,
-        plan_selected: String(result.planSelected ?? false),
-        is_new_user:   String(result.isNewUser ?? false),
-      });
-      return res.redirect(`${redirectBase}/api/auth/google/callback?${params.toString()}`);
-    } catch (err) {
-      if (err instanceof ForbiddenException) {
-        return res.redirect(`${redirectBase}/login?error=google_no_account`);
-      }
-      throw err;
-    }
+    const params = new URLSearchParams({
+      access_token:  result.accessToken,
+      refresh_token: result.refreshToken,
+      plan_selected: String(result.planSelected ?? false),
+      is_new_user:   String(result.isNewUser ?? false),
+    });
+    res.redirect(`${redirectBase}/api/auth/google/callback?${params.toString()}`);
   }
 
+  
   @Patch('me')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)

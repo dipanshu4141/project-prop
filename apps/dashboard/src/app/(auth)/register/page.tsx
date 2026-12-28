@@ -296,7 +296,7 @@ const INVITE_CODES = new Set([
 ]);
 
 /* ─── Google button ────────────────────────────────────────── */
-function GoogleButton({ label, href }: { label: string; href: string }) {
+function GoogleButton({ label }: { label: string }) {
   return (
     <>
       <div className="relative flex items-center gap-3 my-2">
@@ -305,8 +305,7 @@ function GoogleButton({ label, href }: { label: string; href: string }) {
         <div className="flex-1 h-px bg-slate-200" />
       </div>
       <a
-        // href={`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/auth/google`}        
-        href={href}
+        href={`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/auth/google`}        
         className="w-full h-10 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition-colors flex items-center justify-center gap-2.5 text-[13.5px] font-medium text-slate-700"
       >
         <svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg">
@@ -590,10 +589,7 @@ function StandardRegisterForm() {
         {loading ? 'Creating account…' : 'Create account'}
       </button>
 
-      <GoogleButton
-        label="Continue with Google"
-        href={`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/auth/google/register`}
-      />
+      <GoogleButton label="Continue with Google" />
     </form>
   );
 }
