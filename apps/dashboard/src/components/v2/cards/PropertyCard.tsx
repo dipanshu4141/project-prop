@@ -546,7 +546,6 @@
 
 
 
-
 'use client';
 
 // apps/dashboard/src/components/v2/cards/PropertyCard.tsx
@@ -602,17 +601,23 @@ type PropertyCardProps = {
 /* HELPERS                                                             */
 /* ------------------------------------------------------------------ */
 
-function timeAgo(iso?: string | null): string | null {
-  if (!iso) return null;
+function timeAgo(iso: string): string {
   const diff  = Date.now() - new Date(iso).getTime();
   const mins  = Math.floor(diff / 60000);
   const hours = Math.floor(diff / 3600000);
-  const days  = Math.floor(diff / 86400000);
   if (mins < 1)   return 'just now';
   if (mins < 60)  return `${mins}m ago`;
-  if (hours < 24) return `${hours}h ago`;
-  if (days < 7)   return `${days}d ago`;
-  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  return `${hours}h ago`;
+}
+
+function dateLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function updatedLabel(iso?: string | null): string {
+  if (!iso) return '';
+  const recent = Date.now() - new Date(iso).getTime() < 86400000;
+  return recent ? `Updated ${timeAgo(iso)}` : `Updated ${dateLabel(iso)}`;
 }
 
 function priceParts(price: string | null, listingType: 'RENT' | 'SALE' | null): { main: string; suffix: string } {
@@ -681,8 +686,9 @@ export function PropertyCard({
   const availability = AVAILABILITY_META[p.availability];
   const isSale = p.listingType === 'SALE';
 
-  // One status slot, in priority order: selection > urgent > availability > age.
-  const statusSlot = selectionMode ? 'select' : isUrgent ? 'urgent' : availability ? 'availability' : 'age';
+  // One status slot, in priority order: selection > urgent > availability.
+  // The updated date has its own permanent line below the location.
+  const statusSlot = selectionMode ? 'select' : isUrgent ? 'urgent' : availability ? 'availability' : 'none';
 
   return (
     <div
@@ -706,7 +712,7 @@ export function PropertyCard({
         selectionMode ? 'cursor-pointer' : '',
       ].join(' ')}
     >
-      {/* Top row: listing type + status */}
+            {/* Top row: listing type + status + updated date */}
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <span
@@ -726,33 +732,30 @@ export function PropertyCard({
           )}
         </div>
 
-        {statusSlot === 'select' && (
-          <span
-            className={[
-              'flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border transition-colors',
-              selected ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 bg-white',
-            ].join(' ')}
-          >
-            {selected && <Check className="h-3 w-3" strokeWidth={3} />}
-          </span>
-        )}
-        {statusSlot === 'urgent' && (
-          <span className="inline-flex items-center gap-1 rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-            <Zap className="h-3 w-3" /> Urgent
-          </span>
-        )}
-        {statusSlot === 'availability' && availability && (
-          <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${availability.cls}`}>
-            {availability.label}
-          </span>
-        )}
-        {statusSlot === 'age' && (
-          <span className="text-[11px] text-slate-400" title="Last seen in WhatsApp groups">
-            {timeAgo(p.lastSeenAt)}
-          </span>
-        )}
+        <div className="flex flex-shrink-0 items-center gap-2">
+          {statusSlot === 'select' && (
+            <span
+              className={[
+                'flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border transition-colors',
+                selected ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 bg-white',
+              ].join(' ')}
+            >
+              {selected && <Check className="h-3 w-3" strokeWidth={3} />}
+            </span>
+          )}
+          {statusSlot === 'availability' && availability && (
+            <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${availability.cls}`}>
+              {availability.label}
+            </span>
+          )}
+          <span className="text-[12px] text-slate-400" title="Last seen in WhatsApp groups">{updatedLabel(p.lastSeenAt)}</span>
+          {statusSlot === 'urgent' && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+              <Zap className="h-3 w-3" /> Urgent
+            </span>
+          )}
+        </div>
       </div>
-
       {/* Price first: the decision driver */}
       <div className={`${compact ? 'mt-3' : 'mt-4'} flex items-baseline gap-1`}>
         <span className={`${compact ? 'text-[17px]' : 'text-[22px]'} font-semibold tracking-tight tabular-nums text-slate-900`}>
@@ -761,13 +764,16 @@ export function PropertyCard({
         {price.suffix && <span className="text-[12px] font-medium text-slate-500">{price.suffix}</span>}
       </div>
 
-      {/* Title + location */}
+      {/* Title + location + updated stamp */}
       <p className={`mt-1 truncate font-medium text-slate-800 ${compact ? 'text-[13px]' : 'text-[15px]'}`}>{title}</p>
       <div className={`${compact ? 'mt-1' : 'mt-2'} flex min-w-0 items-center gap-1.5 text-[12px] text-slate-500`}>
         <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-slate-400" strokeWidth={2} />
         <span className="truncate">{locationLine}</span>
       </div>
-      {!compact && meta && <p className="mt-1.5 pl-5 text-[12px] text-slate-400">{meta}</p>}
+      {/* <p className={`${compact ? 'mt-1' : 'mt-1.5'} pl-5 text-[11px] text-slate-400`} title="Last seen in WhatsApp groups">
+        {updatedLabel(p.lastSeenAt)}
+      </p> */}
+      {!compact && meta && <p className="mt-1 pl-5 text-[12px] text-slate-400">{meta}</p>}
 
       {/* Footer: who to call, and the action */}
       <div className={`mt-auto flex items-center gap-2 border-t border-slate-100 ${compact ? 'mt-3 pt-3' : 'mt-5 pt-4'}`}>

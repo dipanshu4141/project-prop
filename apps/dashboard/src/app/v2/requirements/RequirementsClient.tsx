@@ -5,10 +5,24 @@ import { fetcher } from '@/lib/fetcher';
 import { useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { RequirementCard, type Requirement } from '@/components/v2/cards/RequirementCard';
-import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import RequirementFilters, { type RequirementFiltersValue } from './RequirementFilters';
 
 const LIMIT = 12;
+
+type SortKey = 'default' | 'match' | 'recent' | 'budget_asc' | 'budget_desc';
+
+const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'default',     label: 'Default' },
+  { value: 'match',       label: 'Match % high to low' },
+  { value: 'recent',      label: 'Recently updated' },
+  { value: 'budget_asc',  label: 'Budget low to high' },
+  { value: 'budget_desc', label: 'Budget high to low' },
+];
+
+function parseSort(v: string | null): SortKey {
+  return SORT_OPTIONS.some((o) => o.value === v) ? (v as SortKey) : 'default';
+}
 
 function parseArray(v: string | null): string[] {
   if (!v) return [];
@@ -36,6 +50,37 @@ function buildPageRange(current: number, total: number): (number | 'e')[] {
   if (current < total - 2) pages.push('e');
   pages.push(total);
   return pages;
+}
+
+function budgetValue(r: Requirement): number | null {
+  const raw = r.budgetMin ?? r.budgetMax;
+  if (raw == null) return null;
+  const n = Number(raw);
+  return isNaN(n) ? null : n;
+}
+
+/** Numeric compare where missing values always sort to the end. */
+function compareNullLast(a: number | null, b: number | null, dir: 1 | -1): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return (a - b) * dir;
+}
+
+function sortItems(items: Requirement[], key: SortKey): Requirement[] {
+  const arr = [...items];
+  switch (key) {
+    case 'match':
+      return arr.sort((a, b) => (b.matchedScore ?? -1) - (a.matchedScore ?? -1));
+    case 'recent':
+      return arr.sort((a, b) => new Date(b.lastSeenAt).getTime() - new Date(a.lastSeenAt).getTime());
+    case 'budget_asc':
+      return arr.sort((a, b) => compareNullLast(budgetValue(a), budgetValue(b), 1));
+    case 'budget_desc':
+      return arr.sort((a, b) => compareNullLast(budgetValue(a), budgetValue(b), -1));
+    default:
+      return items;
+  }
 }
 
 function SkeletonCard() {
@@ -79,11 +124,13 @@ function PageBtn({
 export default function RequirementsClient() {
   const router       = useRouter();
   const searchParams = useSearchParams();
-  const page = Number(searchParams.get('page') || 1);
+  const page    = Number(searchParams.get('page') || 1);
+  const sortKey = parseSort(searchParams.get('sort'));
 
   const apiUrl = useMemo(() => {
     const params = new URLSearchParams(searchParams.toString());
     params.set('limit', LIMIT.toString());
+    params.delete('sort');
     return `/api/catalog/requirements?${params.toString()}`;
   }, [searchParams]);
 
@@ -98,9 +145,10 @@ export default function RequirementsClient() {
   const total   = data?.total ?? 0;
   const pages   = data?.pages ?? 1;
 
-  // Page-scoped: a match on page 2 surfaces when viewing page 2.
-  const matches      = items.filter((r) => r.matchesMyInventory);
-  const generalItems = items.filter((r) => !r.matchesMyInventory);
+  // Sorting applies to the current page only.
+  const sortedItems  = useMemo(() => sortItems(items, sortKey), [items, sortKey]);
+  const matches      = sortedItems.filter((r) => r.matchesMyInventory);
+  const generalItems = sortedItems.filter((r) => !r.matchesMyInventory);
 
   const filters: RequirementFiltersValue = useMemo(() => ({
     transactionType: parseArray(searchParams.get('transactionType')),
@@ -129,6 +177,7 @@ export default function RequirementsClient() {
     const cp = serializeArray(next.chainPolicy);
     if (cp) params.set('chainPolicy', cp);
     if (next.region === 'ALL') params.set('region', 'ALL');
+    if (sortKey !== 'default') params.set('sort', sortKey);
     router.push(`?${params.toString()}`);
   }
 
@@ -142,11 +191,25 @@ export default function RequirementsClient() {
         <RequirementFilters value={filters} onChange={applyFilters} />
       </div>
 
-      {/* ── SUMMARY ── */}
+      {/* ── SUMMARY + SORT ── */}
       {!loading && (
-        <p className="mt-4 text-[13px] text-slate-500">
-          {total.toLocaleString('en-IN')} {freshnessLabel} requirement{total === 1 ? '' : 's'}
-        </p>
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <p className="text-[13px] text-slate-500">
+            {total.toLocaleString('en-IN')} {freshnessLabel} requirement{total === 1 ? '' : 's'}
+          </p>
+          <div className="relative">
+            <select
+              value={sortKey}
+              onChange={(e) => router.push(`?${updateParam(searchParams, 'sort', e.target.value)}`)}
+              className="h-9 appearance-none rounded-full bg-white pl-4 pr-9 text-[13px] font-semibold text-slate-700 ring-1 ring-inset ring-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-300"
+            >
+              {SORT_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+          </div>
+        </div>
       )}
 
       {/* ── MATCHES CAROUSEL ── */}

@@ -45,6 +45,16 @@ function timeAgo(iso?: string | null): string {
   return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
 
+function dateLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function updatedLabel(iso?: string | null): string {
+  if (!iso) return '';
+  const recent = Date.now() - new Date(iso).getTime() < 86400000;
+  return recent ? `Updated ${timeAgo(iso)}` : `Updated ${dateLabel(iso)}`;
+}
+
 function toRupees(paise: string | null): number | null {
   if (!paise) return null;
   const n = Number(paise);
@@ -124,13 +134,14 @@ export function RequirementCard({ requirement: r, onView, variant = 'default' }:
         <p className={`text-[12px] font-medium uppercase tracking-wide ${TXN_STYLE[r.transactionType]}`}>
           {TXN_LABEL[r.transactionType]} · {r.propertyType === 'COMMERCIAL' ? 'Commercial' : 'Residential'}
         </p>
-        {isUrgent ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white">
-            <Zap className="h-3 w-3" /> Urgent
-          </span>
-        ) : (
-          <span className="text-[12px] text-slate-400">{timeAgo(r.lastSeenAt)}</span>
-        )}
+        <div className="flex flex-shrink-0 items-center gap-2">
+          <span className="text-[12px] text-slate-400">{updatedLabel(r.lastSeenAt)}</span>
+          {isUrgent && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+              <Zap className="h-3 w-3" /> Urgent
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Title + budget */}
