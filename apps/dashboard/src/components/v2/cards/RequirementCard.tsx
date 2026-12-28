@@ -46,13 +46,13 @@ function timeAgo(iso?: string | null): string {
 }
 
 function dateLabel(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' });
 }
 
 function updatedLabel(iso?: string | null): string {
   if (!iso) return '';
   const recent = Date.now() - new Date(iso).getTime() < 86400000;
-  return recent ? `Updated ${timeAgo(iso)}` : `Updated ${dateLabel(iso)}`;
+  return recent ? `${timeAgo(iso)}` : `${dateLabel(iso)}`;
 }
 
 function toRupees(paise: string | null): number | null {
