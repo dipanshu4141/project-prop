@@ -123,7 +123,7 @@ export class OnboardingService {
     });
 
     const trialEndsAt = new Date();
-    trialEndsAt.setDate(trialEndsAt.getDate() + 14);
+    trialEndsAt.setDate(trialEndsAt.getDate() + 30);
 
     await this.prisma.subscription.create({
       data: {

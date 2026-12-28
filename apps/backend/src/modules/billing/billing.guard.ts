@@ -14,70 +14,56 @@ export class BillingGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-  const req = context.switchToHttp().getRequest();
-  
-  // DEBUG — remove after fixing
     const skip = this.reflector.getAllAndOverride<boolean>('skipBilling', [
-        context.getHandler(),
-        context.getClass(),
+      context.getHandler(),
+      context.getClass(),
     ]);
     if (skip) return true;
 
+    const req   = context.switchToHttp().getRequest();
     const token = req.cookies?.access_token;
     if (!token) return true;
 
- let payload: any;
+    // Decode only: JwtAuthGuard handles full validation, including expiry.
+    let payload: any;
     try {
-    // Use decode instead of verify — we only need workspaceId, not full validation
-    // JwtAuthGuard handles full token validation including expiry
-    payload = this.jwt.decode(token);
+      payload = this.jwt.decode(token);
     } catch {
-    return true;
+      return true;
     }
-
-if (!payload) return true;
+    if (!payload) return true;
 
     const workspaceId  = payload?.workspaceId;
     const platformRole = payload?.platformRole;
 
+    // No workspace yet (onboarding step 1) or internal staff: no billing check.
     if (!workspaceId) return true;
     if (platformRole === 'SUPERADMIN' || platformRole === 'SUPPORT') return true;
 
-   const sub = await this.prisma.subscription.findUnique({
-        where:  { workspaceId },
-        select: { status: true, trialEndsAt: true },
-        });
-
-        // ADD THESE TWO LINES:
-        console.log('[BillingGuard] sub result:', JSON.stringify(sub));
-        console.log('[BillingGuard] trial expired?', sub?.trialEndsAt ? sub.trialEndsAt < new Date() : 'no trialEndsAt');
-
-        if (!sub) return true;
-    
-
-    // ── LOG HERE — before any throws ──
-    console.log('[BillingGuard]', {
-        hasToken:    !!token,
-        workspaceId,
-        subStatus:   sub?.status,
-        trialEndsAt: sub?.trialEndsAt,
-        now:         new Date(),
+    const sub = await this.prisma.subscription.findUnique({
+      where:  { workspaceId },
+      select: { status: true, trialEndsAt: true },
     });
 
-    if (!sub) return true;
+    // Workspace exists but no plan selected.
+    if (!sub) {
+      throw new ForbiddenException(
+        JSON.stringify({ code: 'SUBSCRIPTION_REQUIRED', message: 'Choose a plan to continue.' }),
+      );
+    }
+
     if (sub.status === 'ACTIVE') return true;
 
-    if (sub.status === 'TRIALING') {
-        if (!sub.trialEndsAt) return true;
-        if (sub.trialEndsAt > new Date()) return true;
-        // Trial expired
-        throw new ForbiddenException(
-        JSON.stringify({ code: 'TRIAL_EXPIRED', message: 'Your trial has expired. Please subscribe to continue.' })
-        );
+    if (sub.status === 'TRIALING' && sub.trialEndsAt && sub.trialEndsAt > new Date()) {
+      return true;
     }
 
-    throw new ForbiddenException(
-        JSON.stringify({ code: 'SUBSCRIPTION_REQUIRED', message: 'Active subscription required.' })
-    );
-    }
+    // Trial or subscription has ended: no access at all.
+    const code = sub.status === 'TRIALING' ? 'TRIAL_EXPIRED' : 'SUBSCRIPTION_REQUIRED';
+    const message = sub.status === 'TRIALING'
+      ? 'Your trial has expired. Please subscribe to continue.'
+      : 'Active subscription required.';
+
+    throw new ForbiddenException(JSON.stringify({ code, message }));
+  }
 }
