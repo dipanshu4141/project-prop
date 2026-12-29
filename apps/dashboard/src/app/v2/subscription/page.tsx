@@ -317,7 +317,7 @@ export default function SubscriptionPage() {
                     <span className="text-[13px] text-white/40">/month</span>
                   </div>
                   <p className="text-[12px] text-white/40 mt-1">Cancel anytime</p>
-                  <p className="text-[12px] text-emerald-300 mt-1">First 30 days free · ₹2,500 in month 2</p>
+                  {/* <p className="text-[12px] text-emerald-300 mt-1">First 30 days free · ₹2,500 in month 2</p> */}
                 </div>
 
                 <div className="px-5 py-4 space-y-2.5">

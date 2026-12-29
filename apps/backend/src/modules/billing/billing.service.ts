@@ -74,6 +74,12 @@ export class BillingService {
       throw new BadRequestException('Already subscribed');
     }
 
+    if (sub?.status === 'TRIALING' && sub.trialEndsAt && sub.trialEndsAt > new Date()) {
+      throw new BadRequestException(
+        `Your trial is active until ${sub.trialEndsAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}. You can subscribe after it ends.`,
+      );
+    }
+
     const user = await this.prisma.user.findUnique({
       where:  { id: userId },
       select: { email: true, name: true, phone: true },
@@ -85,6 +91,7 @@ export class BillingService {
       select: { offerKey: true },
     });
     const offerId = offerIdFor(workspace?.offerKey);
+    console.log('OFFER DEBUG', { offerKey: workspace?.offerKey, offerId, envVar: process.env.RAZORPAY_EARLY_PARTNER_OFFER_ID });
 
     const now = new Date();
     const trialUsed =
@@ -102,7 +109,8 @@ export class BillingService {
       total_count:     120,
       quantity:        1,
       customer_notify: 1,
-      ...(trialEndsAt && { start_at: Math.floor(trialEndsAt.getTime() / 1000) }),
+      // ...(trialEndsAt && { start_at: Math.floor(trialEndsAt.getTime() / 1000) }),
+      // ...(trialEndsAt && { start_at: Math.floor(trialEndsAt.getTime() / 1000) }),
       ...(offerId && { offer_id: offerId }),
       notes: { workspaceId, userId },
     });
