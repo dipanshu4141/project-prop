@@ -8,9 +8,10 @@ import { AdminAuditService }         from './admin-audit.service';
 import { HealthService }             from './health.service';   // ← add
 import { PrismaModule }              from '../../core/prisma/prisma.module';
 import { AdminOffersService } from './admin-offers.service';
+import {InvitesModule} from "../invites/invites.module";
 
 @Module({
-  imports:     [PrismaModule],
+  imports:     [PrismaModule, InvitesModule],
   controllers: [AdminController],
   providers: [
     AdminPropertiesService,

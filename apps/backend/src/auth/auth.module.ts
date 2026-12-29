@@ -9,6 +9,7 @@ import { PrismaModule } from '../core/prisma/prisma.module';
 
 import { GoogleStrategy }  from './strategies/google.strategy';
 import { EmailModule }     from '../core/email/email.module';
+import {InvitesModule} from "../modules/invites/invites.module";
 
 
 @Module({
@@ -16,7 +17,8 @@ import { EmailModule }     from '../core/email/email.module';
     PrismaModule,
     JwtModule.register({}),
     PassportModule,
-    EmailModule
+    EmailModule,
+    InvitesModule
   ],
   controllers: [AuthController],
   providers: [

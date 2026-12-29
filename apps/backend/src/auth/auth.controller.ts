@@ -1,17 +1,16 @@
 import {
   Controller, Post, Get, Body, Req, Res,
-  UseGuards, HttpCode, HttpStatus, UnauthorizedException,
-  Patch,
-  ForbiddenException,
+  UseGuards, HttpCode, HttpStatus, UnauthorizedException, Patch,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { AuthGuard } from '@nestjs/passport';
 import { AuthService } from './auth.service';
 import { RegisterDto, LoginDto } from './dto/auth.dto';
 import { JwtAuthGuard } from './guards/auth.guards';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { JwtPayload } from './jwt-payload.interface';
-import { AuthGuard } from '@nestjs/passport';
 import { SkipBilling } from '../modules/billing/skip-billing.decorator';
+import { InviteCodesService } from '../modules/invites/invite-codes.service';
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 
@@ -30,7 +29,17 @@ function setCookies(res: Response, accessToken: string, refreshToken: string) {
 @SkipBilling()
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly invites: InviteCodesService,
+  ) {}
+
+  @Post('invite-codes/verify')
+  @HttpCode(HttpStatus.OK)
+  async verifyInvite(@Body() body: { code: string }) {
+    await this.invites.assertUsable(body.code);
+    return { ok: true };
+  }
 
   @Post('register')
   async register(
@@ -135,34 +144,23 @@ export class AuthController {
   @UseGuards(AuthGuard('google'))
   googleLogin() {}
 
-  @Get('google/register')
-  googleRegister(@Res() res: Response) {
-    res.cookie('google_intent', 'register', { ...COOKIE_OPTS, maxAge: 10 * 60 * 1000 });
-    return res.redirect('/api/auth/google');
-  }
-
-    @Get('google/callback')
+  @Get('google/callback')
   @UseGuards(AuthGuard('google'))
   async googleCallback(@Req() req: Request & { user: any }, @Res() res: Response) {
     const result = await this.authService.googleAuth(req.user, req);
-    const redirectBase = process.env.FRONTEND_URL;
     const params = new URLSearchParams({
       access_token:  result.accessToken,
       refresh_token: result.refreshToken,
       plan_selected: String(result.planSelected ?? false),
       is_new_user:   String(result.isNewUser ?? false),
     });
-    res.redirect(`${redirectBase}/api/auth/google/callback?${params.toString()}`);
+    res.redirect(`${process.env.FRONTEND_URL}/api/auth/google/callback?${params.toString()}`);
   }
 
-  
   @Patch('me')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
-  async updateProfile(
-    @CurrentUser() user: JwtPayload,
-    @Body() body: { name?: string },
-  ) {
+  async updateProfile(@CurrentUser() user: JwtPayload, @Body() body: { name?: string }) {
     return this.authService.updateProfile(user.sub, body);
   }
 

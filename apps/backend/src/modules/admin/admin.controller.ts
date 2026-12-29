@@ -1,19 +1,19 @@
 // apps/backend/src/modules/admin/admin.controller.ts
-// Replaces the previous admin-properties.controller.ts
 // All routes under /admin/* — requires SUPERADMIN or SUPPORT platform role.
 
-import { Controller, Get, Post, Patch, Param, Query, 
-  Body, Request,UseGuards, ForbiddenException,
-  HttpCode, HttpStatus } from '@nestjs/common';
+import {
+  Controller, Get, Post, Patch, Param, Query, Body, Request,
+  UseGuards, ForbiddenException, HttpCode, HttpStatus,
+} from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/guards/auth.guards';
 import { AdminOffersService } from './admin-offers.service';
-
-import { AdminPropertiesService }    from './admin-properties.service';
-import { AdminWorkspacesService }    from './admin-workspaces.service';
-import { AdminUsersService }         from './admin-users.service';
+import { AdminPropertiesService } from './admin-properties.service';
+import { AdminWorkspacesService } from './admin-workspaces.service';
+import { AdminUsersService } from './admin-users.service';
 import { AdminSubscriptionsService } from './admin-subscriptions.service';
 import { HealthService } from './health.service';
-import { AdminAuditService }         from './admin-audit.service';
+import { AdminAuditService } from './admin-audit.service';
+import { InviteCodesService } from '../invites/invite-codes.service';
 
 function requireAdmin(req: any) {
   const role = req.user?.platformRole;
@@ -31,7 +31,7 @@ function requireSuperAdmin(req: any) {
 @Controller('admin')
 @UseGuards(JwtAuthGuard)
 export class AdminController {
-    constructor(
+  constructor(
     private readonly properties:    AdminPropertiesService,
     private readonly workspaces:    AdminWorkspacesService,
     private readonly users:         AdminUsersService,
@@ -39,6 +39,7 @@ export class AdminController {
     private readonly audit:         AdminAuditService,
     private readonly health:        HealthService,
     private readonly offers:        AdminOffersService,
+    private readonly invites:       InviteCodesService,
   ) {}
 
   @Get('health')
@@ -59,13 +60,13 @@ export class AdminController {
   findAllProperties(@Query() q: any, @Request() req: any) {
     requireAdmin(req);
     return this.properties.findAll({
-      page: q.page ? Number(q.page) : 1,
-      limit: q.limit ? Number(q.limit) : 20,
-      q: q.q,
-      verified: q.verified,
+      page:           q.page ? Number(q.page) : 1,
+      limit:          q.limit ? Number(q.limit) : 20,
+      q:              q.q,
+      verified:       q.verified,
       duplicatesOnly: q.duplicatesOnly,
-      sortBy:         q.sortBy,         // ← add
-      sortOrder:      q.sortOrder,      // ← add
+      sortBy:         q.sortBy,
+      sortOrder:      q.sortOrder,
     });
   }
 
@@ -88,8 +89,8 @@ export class AdminController {
   findAllWorkspaces(@Query() q: any, @Request() req: any) {
     requireAdmin(req);
     return this.workspaces.findAll({
-      page:  q.page  ? Number(q.page)  : 1,
-      limit: q.limit ? Number(q.limit) : 20,
+      page:   q.page  ? Number(q.page)  : 1,
+      limit:  q.limit ? Number(q.limit) : 20,
       q:      q.q,
       type:   q.type,
       plan:   q.plan,
@@ -206,8 +207,7 @@ export class AdminController {
     });
   }
 
-
-    // ── OFFERS ────────────────────────────────────────────────────────────────
+  // ── OFFERS ────────────────────────────────────────────────────────────────
 
   @Get('offers/catalog')
   offerCatalog(@Request() req: any) {
@@ -231,6 +231,33 @@ export class AdminController {
     requireSuperAdmin(req);
     return this.offers.setOffer(workspaceId, body.offerKey ?? null, req.user.sub);
   }
+
+  // ── INVITE CODES ──────────────────────────────────────────────────────────
+
+  @Get('invite-codes')
+  listInviteCodes(@Request() req: any) {
+    requireAdmin(req);
+    return this.invites.list();
+  }
+
+  @Post('invite-codes')
+  @HttpCode(HttpStatus.OK)
+  createInviteCodes(
+    @Body() body: { count?: number; note?: string },
+    @Request() req: any,
+  ) {
+    requireSuperAdmin(req);
+    return this.invites.create(body.count ?? 1, body.note, req.user.sub);
+  }
+
+  @Patch('invite-codes/:id/revoke')
+  @HttpCode(HttpStatus.OK)
+  revokeInviteCode(@Param('id') id: string, @Request() req: any) {
+    requireSuperAdmin(req);
+    return this.invites.revoke(id);
+  }
+
+  // ── DEDUP ─────────────────────────────────────────────────────────────────
 
   @Post('dedup/run')
   @HttpCode(HttpStatus.OK)

@@ -276,6 +276,13 @@
 //   );
 // }
 
+
+
+
+
+
+
+
 "use client";
 
 import { Suspense, useState } from 'react';
@@ -285,15 +292,6 @@ import { Building2, Eye, EyeOff, Loader2, CheckCircle2, KeyRound } from 'lucide-
 import { apiPost } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import type { AuthUser, AuthWorkspace } from '@/context/AuthContext';
-
-/* ─── Invite codes ─────────────────────────────────────────── */
-const INVITE_CODES = new Set([
-  'PROP2026',
-  'MUMBAI01', 'MUMBAI02', 'MUMBAI03', 'MUMBAI04', 'MUMBAI05',
-  'ANDHERI1', 'ANDHERI2', 'ANDHERI3', 'ANDHERI4', 'ANDHERI5',
-  'BROKER01', 'BROKER02', 'BROKER03', 'BROKER04', 'BROKER05',
-  'EARLY001', 'EARLY002', 'EARLY003', 'EARLY004',
-]);
 
 /* ─── Google button ────────────────────────────────────────── */
 function GoogleButton({ label }: { label: string }) {
@@ -305,7 +303,7 @@ function GoogleButton({ label }: { label: string }) {
         <div className="flex-1 h-px bg-slate-200" />
       </div>
       <a
-        href={`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/auth/google`}        
+        href={`${process.env.NEXT_PUBLIC_BACKEND_URL}/api/auth/google`}
         className="w-full h-10 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition-colors flex items-center justify-center gap-2.5 text-[13.5px] font-medium text-slate-700"
       >
         <svg width="18" height="18" viewBox="0 0 18 18" xmlns="http://www.w3.org/2000/svg">
@@ -367,17 +365,24 @@ function PhoneInput({ value, onChange }: { value: string; onChange: (v: string) 
   );
 }
 
-/* ─── Invite code gate ─────────────────────────────────────── */
-function InviteCodeGate({ onValid }: { onValid: () => void }) {
-  const [code, setCode]   = useState('');
-  const [error, setError] = useState('');
+/* ─── Invite code gate (verified against backend) ──────────── */
+function InviteCodeGate({ onValid }: { onValid: (code: string) => void }) {
+  const [code, setCode]       = useState('');
+  const [error, setError]     = useState('');
+  const [loading, setLoading] = useState(false);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (INVITE_CODES.has(code.trim().toUpperCase())) {
-      onValid();
-    } else {
-      setError('Invalid invite code. Contact us to get early access.');
+    const clean = code.trim().toUpperCase();
+    setLoading(true);
+    setError('');
+    try {
+      await apiPost('/auth/invite-codes/verify', { code: clean });
+      onValid(clean);
+    } catch (err: any) {
+      setError(err.message ?? 'Invalid invite code. Contact us to get early access.');
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -403,7 +408,7 @@ function InviteCodeGate({ onValid }: { onValid: () => void }) {
           type="text"
           value={code}
           onChange={(e) => { setCode(e.target.value); setError(''); }}
-          placeholder="e.g. MUMBAI01"
+          placeholder="e.g. AB7K-9QX2"
           required
           autoFocus
           className="w-full h-10 rounded-lg border border-slate-200 bg-slate-50 px-3 text-[13.5px] text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-slate-400 focus:outline-none transition-colors tracking-widest uppercase"
@@ -411,9 +416,10 @@ function InviteCodeGate({ onValid }: { onValid: () => void }) {
       </div>
       <button
         type="submit"
-        className="mt-5 w-full h-10 rounded-lg bg-[#0B1F14] text-[13.5px] font-semibold text-white hover:bg-[#1A3525] transition-colors"
+        disabled={loading}
+        className="mt-5 w-full h-10 rounded-lg bg-[#0B1F14] text-[13.5px] font-semibold text-white hover:bg-[#1A3525] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
       >
-        Verify code
+        {loading ? 'Checking…' : 'Verify code'}
       </button>
       <p className="mt-4 text-center text-[12px] text-slate-400">
         Don't have a code?{' '}
@@ -434,16 +440,17 @@ function InviteCodeGate({ onValid }: { onValid: () => void }) {
 function InviteRegisterForm({ inviteToken, prefillEmail }: { inviteToken: string; prefillEmail: string }) {
   const router    = useRouter();
   const { login } = useAuth();
-  const [name, setName]       = useState('');
-  const [email, setEmail]     = useState(prefillEmail);
-  const [phone, setPhone]     = useState('');
+  const [name, setName]         = useState('');
+  const [email, setEmail]       = useState(prefillEmail);
+  const [phone, setPhone]       = useState('');
   const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError]     = useState('');
+  const [loading, setLoading]   = useState(false);
+  const [error, setError]       = useState('');
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setError(''); setLoading(true);
+    setError('');
+    setLoading(true);
     try {
       const data = await apiPost<{ user: AuthUser; workspace: AuthWorkspace }>(
         '/auth/register-member',
@@ -504,14 +511,18 @@ function InviteRegisterForm({ inviteToken, prefillEmail }: { inviteToken: string
 function StandardRegisterForm() {
   const router    = useRouter();
   const { login } = useAuth();
-  const [codeVerified, setCodeVerified] = useState(false);
-  const [name, setName]                 = useState('');
+  const [inviteCode, setInviteCode]       = useState<string | null>(null);
+  const [name, setName]                   = useState('');
   const [workspaceName, setWorkspaceName] = useState('');
-  const [email, setEmail]               = useState('');
-  const [phone, setPhone]               = useState('');
-  const [password, setPassword]         = useState('');
-  const [loading, setLoading]           = useState(false);
-  const [error, setError]               = useState('');
+  const [email, setEmail]                 = useState('');
+  const [phone, setPhone]                 = useState('');
+  const [password, setPassword]           = useState('');
+  const [loading, setLoading]             = useState(false);
+  const [error, setError]                 = useState('');
+
+  if (!inviteCode) {
+    return <InviteCodeGate onValid={(c) => setInviteCode(c)} />;
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -519,11 +530,20 @@ function StandardRegisterForm() {
       setError('Enter a valid 10-digit Indian mobile number');
       return;
     }
-    setError(''); setLoading(true);
+    setError('');
+    setLoading(true);
     try {
       const data = await apiPost<{ user: AuthUser; workspace: AuthWorkspace }>(
         '/auth/register',
-        { name, workspaceName, workspaceType: 'INDIVIDUAL', email, password, phone },
+        {
+          name,
+          workspaceName,
+          workspaceType: 'INDIVIDUAL',
+          email,
+          password,
+          phone,
+          inviteCode,
+        },
       );
       login(data.user, data.workspace);
       router.replace('/onboarding?step=plan&type=INDIVIDUAL');
@@ -532,10 +552,6 @@ function StandardRegisterForm() {
     } finally {
       setLoading(false);
     }
-  }
-
-  if (!codeVerified) {
-    return <InviteCodeGate onValid={() => setCodeVerified(true)} />;
   }
 
   return (

@@ -1631,3 +1631,17 @@ model ContactEvidence {
 
   @@id([phone, kind, key])
 }
+
+
+
+
+model InviteCode {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  note        String?
+  createdById String?
+  usedById    String?
+  usedAt      DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+}

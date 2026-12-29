@@ -607,13 +607,11 @@
 
 
 
-
 import {
   Injectable,
   ConflictException,
   UnauthorizedException,
   BadRequestException,
-  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -631,6 +629,9 @@ import {
 import { JwtPayload } from './jwt-payload.interface';
 import { MemberRole } from '@prisma/client';
 import { EmailService } from '../core/email/email.service';
+import { InviteCodesService } from '../modules/invites/invite-codes.service';
+
+const TRIAL_MS = 30 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class AuthService {
@@ -638,65 +639,47 @@ export class AuthService {
     private prisma:     PrismaService,
     private jwtService: JwtService,
     private email:      EmailService,
+    private invites:    InviteCodesService,
   ) {}
 
-  // ─────────────────────────────────────────────────────────────
-  // SIGNUP KILL SWITCH — set SIGNUPS_ENABLED=true to allow new accounts
-  // ─────────────────────────────────────────────────────────────
-
-  // private assertSignupsOpen(): void {
-  //   if (process.env.SIGNUPS_ENABLED !== 'true') {
-  //     throw new ForbiddenException('New signups are temporarily closed');
-  //   }
-  // }
-
-  // ─────────────────────────────────────────────────────────────
-  // REGISTER
-  // ─────────────────────────────────────────────────────────────
+  // ─── REGISTER (invite code required) ────────────────────────────────
 
   async register(dto: RegisterDto, req?: Request): Promise<TokenResponseDto> {
-    // this.assertSignupsOpen();
+    const email = dto.email.toLowerCase();
 
-    const existing = await this.prisma.user.findUnique({
-      where: { email: dto.email.toLowerCase() },
-    });
+    // Friendly early checks. The transaction below is the authoritative guard.
+    await this.invites.assertUsable(dto.inviteCode);
+
+    const [existing, existingPhone] = await Promise.all([
+      this.prisma.user.findUnique({ where: { email } }),
+      this.prisma.user.findUnique({ where: { phone: dto.phone } }),
+    ]);
     if (existing) throw new ConflictException('An account with this email already exists. Try signing in instead.');
-
-    const existingPhone = await this.prisma.user.findUnique({
-      where: { phone: dto.phone },
-    });
     if (existingPhone) throw new ConflictException('This phone number is already registered. Try signing in instead.');
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
     const slug = await this.generateUniqueSlug(dto.workspaceName);
 
     try {
+      // One transaction: if anything fails, including the invite redeem, nothing is created
+      // and the code stays available.
       const { user, workspace, member } = await this.prisma.$transaction(async (tx) => {
         const user = await tx.user.create({
-          data: {
-            email:        dto.email.toLowerCase(),
-            passwordHash,
-            name:         dto.name,
-            phone:        dto.phone,
-          },
+          data: { email, passwordHash, name: dto.name, phone: dto.phone },
         });
 
         const workspace = await tx.workspace.create({
           data: {
-            name: dto.workspaceName,
+            name:         dto.workspaceName,
             slug,
-            type: dto.workspaceType,
-            plan: 'INDIVIDUAL',
+            type:         dto.workspaceType,
+            plan:         'INDIVIDUAL',
             planSelected: true,
           },
         });
 
         const member = await tx.workspaceMember.create({
-          data: {
-            workspaceId: workspace.id,
-            userId:      user.id,
-            role:        MemberRole.OWNER,
-          },
+          data: { workspaceId: workspace.id, userId: user.id, role: MemberRole.OWNER },
         });
 
         await tx.subscription.create({
@@ -706,23 +689,34 @@ export class AuthService {
             status:      'TRIALING',
             seats:       1,
             seatsUsed:   1,
-            trialEndsAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+            trialEndsAt: new Date(Date.now() + TRIAL_MS),
           },
         });
+
+        // Last step: consume the code. Throws if it was used by a concurrent signup, which rolls back everything.
+        await this.invites.redeem(tx, dto.inviteCode, user.id);
 
         return { user, workspace, member };
       });
 
-      await this.sendVerificationEmail(user.id);
+      // Email failure must not fail the signup; the account already exists.
+      await this.sendVerificationEmail(user.id).catch(() => undefined);
+
       return this.issueTokens(
-        { sub: user.id, email: user.email, workspaceId: workspace.id, role: member.role, platformRole: user.platformRole, planSelected: true },
+        {
+          sub:          user.id,
+          email:        user.email,
+          workspaceId:  workspace.id,
+          role:         member.role,
+          platformRole: user.platformRole,
+          planSelected: true,
+        },
         workspace,
         user,
         member.role,
         req,
       );
     } catch (err: any) {
-      // Catch race-condition duplicate (two requests at same millisecond)
       if (err.code === 'P2002') {
         const target = err.meta?.target?.join(', ') ?? 'field';
         if (target.includes('email')) throw new ConflictException('An account with this email already exists.');
@@ -768,9 +762,7 @@ export class AuthService {
     });
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // LOGIN
-  // ─────────────────────────────────────────────────────────────
+  // ─── LOGIN ──────────────────────────────────────────────────────────
 
   async login(dto: LoginDto, req?: Request): Promise<TokenResponseDto> {
     const user = await this.prisma.user.findUnique({
@@ -783,7 +775,6 @@ export class AuthService {
     const passwordValid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!passwordValid) throw new UnauthorizedException('Invalid credentials');
 
-    // Primary workspace membership (earliest joined)
     const member = await this.prisma.workspaceMember.findFirst({
       where:   { userId: user.id },
       orderBy: { joinedAt: 'asc' },
@@ -809,7 +800,8 @@ export class AuthService {
     return this.issueTokens(payload, member.workspace, user, member.role, req);
   }
 
-     // ─── GOOGLE AUTH ────────────────────────────────────────────────────
+  // ─── GOOGLE AUTH ────────────────────────────────────────────────────
+
   async googleAuth(
     profile: { googleId: string; email: string; name: string; avatarUrl: string | null },
     req?: Request,
@@ -821,7 +813,6 @@ export class AuthService {
     const existingUser = !!user;
 
     if (user) {
-      // Auto-merge: link Google to existing email account
       if (!user.googleId) {
         user = await this.prisma.user.update({
           where: { id: user.id },
@@ -829,7 +820,6 @@ export class AuthService {
         });
       }
     } else {
-      // New user via Google — create account + workspace
       const slug = await this.generateUniqueSlug(profile.name);
       user = await this.prisma.$transaction(async (tx) => {
         const u = await tx.user.create({
@@ -861,7 +851,7 @@ export class AuthService {
             status:      'TRIALING',
             seats:       1,
             seatsUsed:   1,
-            trialEndsAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+            trialEndsAt: new Date(Date.now() + TRIAL_MS),
           },
         });
         return u;
@@ -887,7 +877,8 @@ export class AuthService {
     return { ...tokens, isNewUser: !existingUser };
   }
 
-  // ─── SEND VERIFICATION EMAIL ────────────────────────────────────────
+  // ─── EMAIL VERIFICATION ─────────────────────────────────────────────
+
   async sendVerificationEmail(userId: string): Promise<void> {
     const token = crypto.randomBytes(32).toString('hex');
     const user  = await this.prisma.user.update({
@@ -897,7 +888,6 @@ export class AuthService {
     await this.email.sendVerificationEmail(user.email, user.name, token);
   }
 
-  // ─── VERIFY EMAIL ───────────────────────────────────────────────────
   async verifyEmail(token: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { verifyToken: token } });
     if (!user || !user.verifyTokenExp || user.verifyTokenExp < new Date()) {
@@ -909,10 +899,11 @@ export class AuthService {
     });
   }
 
-  // ─── FORGOT PASSWORD ────────────────────────────────────────────────
+  // ─── PASSWORD RESET ─────────────────────────────────────────────────
+
   async forgotPassword(email: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { email: email.toLowerCase() } });
-    if (!user) return; // silent — don't reveal if email exists
+    if (!user) return;
     const token = crypto.randomBytes(32).toString('hex');
     await this.prisma.user.update({
       where: { id: user.id },
@@ -921,7 +912,6 @@ export class AuthService {
     await this.email.sendPasswordResetEmail(user.email, user.name, token);
   }
 
-  // ─── RESET PASSWORD ─────────────────────────────────────────────────
   async resetPassword(token: string, newPassword: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { resetToken: token } });
     if (!user || !user.resetTokenExp || user.resetTokenExp < new Date()) {
@@ -934,9 +924,7 @@ export class AuthService {
     });
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // REFRESH
-  // ─────────────────────────────────────────────────────────────
+  // ─── REFRESH / LOGOUT ───────────────────────────────────────────────
 
   async refresh(refreshToken: string, req?: Request): Promise<TokenResponseDto> {
     let payload: any;
@@ -975,10 +963,6 @@ export class AuthService {
     return this.issueTokens(jwtPayload, member.workspace, user, member.role, req);
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // LOGOUT
-  // ─────────────────────────────────────────────────────────────
-
   async logout(sessionId: string): Promise<void> {
     await this.prisma.userSession.updateMany({
       where: { id: sessionId, revokedAt: null },
@@ -986,9 +970,7 @@ export class AuthService {
     });
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // GET FULL USER INFO
-  // ─────────────────────────────────────────────────────────────
+  // ─── USER INFO ──────────────────────────────────────────────────────
 
   async getFullUser(userId: string) {
     return this.prisma.user.findUnique({
@@ -1005,9 +987,7 @@ export class AuthService {
     });
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // HELPERS
-  // ─────────────────────────────────────────────────────────────
+  // ─── HELPERS ────────────────────────────────────────────────────────
 
   private async issueTokens(
     payload: JwtPayload,
@@ -1016,13 +996,11 @@ export class AuthService {
     memberRole: MemberRole,
     req?: Request,
   ): Promise<TokenResponseDto> {
-    // Access token (short-lived)
     const accessToken = this.jwtService.sign(payload, {
       secret:    JWT_ACCESS_SECRET,
       expiresIn: JWT_ACCESS_EXPIRES,
     });
 
-    // Refresh token: stored as a hash in a session row; the JWT carries only sub + sessionId
     const rawRefresh  = crypto.randomBytes(64).toString('hex');
     const refreshHash = crypto.createHash('sha256').update(rawRefresh).digest('hex');
 
@@ -1080,9 +1058,7 @@ export class AuthService {
     }
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // INVITE SIGNUP
-  // ─────────────────────────────────────────────────────────────
+  // ─── TEAM INVITE SIGNUP ─────────────────────────────────────────────
 
   async registerViaInvite(
     dto: {
@@ -1093,9 +1069,6 @@ export class AuthService {
     },
     req: Request,
   ) {
-    // this.assertSignupsOpen();
-
-    // 1. Validate the invite token first — fail fast if it's bad
     const invite = await this.prisma.workspaceInvite.findUnique({
       where:   { token: dto.inviteToken },
       include: { workspace: { select: { id: true, name: true, slug: true, type: true } } },
@@ -1105,23 +1078,19 @@ export class AuthService {
     if (invite.status !== 'PENDING')   throw new BadRequestException('This invite has already been used or revoked');
     if (invite.expiresAt < new Date()) throw new BadRequestException('This invite has expired');
 
-    // 2. Verify email matches what was invited
     if (invite.email.toLowerCase() !== dto.email.toLowerCase()) {
       throw new BadRequestException(
         `This invite was sent to ${invite.email}. Please register with that email address.`,
       );
     }
 
-    // 3. Check email not already taken
     const existing = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase() },
     });
     if (existing) throw new ConflictException('An account with this email already exists. Please log in instead.');
 
-    // 4. Hash password
     const passwordHash = await bcrypt.hash(dto.password, 12);
 
-    // 5. Create user + accept invite in one transaction
     const result = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
@@ -1165,7 +1134,6 @@ export class AuthService {
       return { user, workspace: invite.workspace };
     });
 
-    // 6. Issue tokens (same as regular register)
     const payload: JwtPayload = {
       sub:          result.user.id,
       email:        result.user.email,

@@ -7,12 +7,15 @@ import {
   MinLength,
   MaxLength,
   Matches,
+  Length,
 } from 'class-validator';
 import { WorkspaceType } from '@prisma/client';
 
 export class RegisterDto {
   @IsEmail()
   email!: string;
+
+  @IsString() @Length(4, 20) inviteCode!: string;
 
   @IsString()
   @MinLength(8, { message: 'Password must be at least 8 characters' })
